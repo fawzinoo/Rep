@@ -3505,6 +3505,8 @@ let sharedFlipAudioContext = null;
 let renderedTableId = '';
 let tableArrivalTimeout = null;
 const animatedAnswerKeys = new Set();
+const locallyPlayedAnswerSoundKeys = new Set();
+const pendingLocalAnswerSoundKeys = new Set();
 
 async function api(payload, { keepalive = false, signal } = {}) {
     const response = await fetch(API_URL, {
@@ -6572,6 +6574,8 @@ function renderRoom(result) {
     if (renderedTableId !== tableId) {
         renderedTableId = tableId;
         animatedAnswerKeys.clear();
+        locallyPlayedAnswerSoundKeys.clear();
+        pendingLocalAnswerSoundKeys.clear();
         typedAnswerReadOnlyDrafts.clear();
         typedAnswerDrafts.clear();
         typedAnswerDraftBaseTexts.clear();
@@ -6818,7 +6822,15 @@ function renderRoom(result) {
             if (!animatedAnswerKeys.has(answerKey)) {
                 animatedAnswerKeys.add(answerKey);
                 responseCell.classList.add('answer-flip-in');
-                playSharedFlipSound();
+                const alreadyPlayedLocally = locallyPlayedAnswerSoundKeys.delete(
+                    getStudentAnswerSoundKey(row.rowId, answer.answer)
+                );
+                const submittedLocally = pendingLocalAnswerSoundKeys.has(
+                    getStudentAnswerSoundKey(row.rowId, answer.answer)
+                );
+                if (!isNewTable && !alreadyPlayedLocally && !submittedLocally) {
+                    playSharedQuizResultSound(answer.correct);
+                }
             }
             responseCell.classList.add(
                 'answer-revealed',
@@ -7375,6 +7387,10 @@ function playSharedQuizResultSound(correct) {
     } catch (error) {}
 }
 
+function getStudentAnswerSoundKey(rowId, answer) {
+    return `${String(rowId)}:${String(answer || '').trim().toLocaleLowerCase('es')}`;
+}
+
 function playSharedFlipSound() {
     try {
         if (localStorage.getItem('u1-tu_btn_sounds_muted') === 'true') return;
@@ -7444,6 +7460,8 @@ async function submitAnswer(rowId, answer, selectedButton) {
     ) return;
     const buttons = [...document.querySelectorAll('#quiz-options button')];
     buttons.forEach(button => { button.disabled = true; });
+    const answerSoundKey = getStudentAnswerSoundKey(rowId, answer);
+    pendingLocalAnswerSoundKeys.add(answerSoundKey);
     document.getElementById('quiz-validation-loading').hidden = false;
     document.getElementById('quiz-modal').setAttribute('aria-busy', 'true');
     showQuizFeedback('Validando respuesta…', null);
@@ -7477,6 +7495,8 @@ async function submitAnswer(rowId, answer, selectedButton) {
         if (result.correct && !normalizedCorrectAnswer) selectedButton.classList.add('is-correct');
         if (!result.correct) selectedButton.classList.add('is-incorrect');
         showQuizResult(result.correct);
+        locallyPlayedAnswerSoundKeys.add(answerSoundKey);
+        pendingLocalAnswerSoundKeys.delete(answerSoundKey);
         document.querySelector('#quiz-modal .quiz-footer').hidden = false;
         await refreshRoom();
         let autoCloseStarted = false;
@@ -7501,6 +7521,7 @@ async function submitAnswer(rowId, answer, selectedButton) {
             startAutoClose();
         }
     } catch (error) {
+        pendingLocalAnswerSoundKeys.delete(answerSoundKey);
         if (!isInvalidSessionError(error) && currentOptions.length) {
             try {
                 await api({

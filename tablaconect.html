@@ -2401,6 +2401,14 @@
         .typed-answer-input:disabled,
         .typed-answer-submit:disabled { opacity: 0.6; }
         .typed-answer-submit.is-loading:disabled { opacity: 1; }
+        .typed-answer-status {
+            display: block;
+            margin-top: 4px;
+            color: #475569;
+            font-size: 0.75rem;
+            line-height: 1.2;
+            text-align: center;
+        }
         .projection-table td.projection-reveal.is-active {
             background: linear-gradient(135deg, #dbeafe, #bfdbfe);
             color: #1e3a8a;
@@ -3256,6 +3264,8 @@ let studentTeacherChatPendingMessages = new Map();
 let studentTeacherChatDeliveredAckIds = new Set();
 let studentTeacherChatReadAckIds = new Set();
 let studentTimersActive = false;
+let latestRoomStateResult = null;
+let locallySubmittedAnswerTableId = '';
 let studentWriteTurn = null;
 let studentWriteTurnReleaseRequest = null;
 let studentWriteTurnQueue = [];
@@ -3275,6 +3285,8 @@ const typedAnswerLocalEditPendingRows = new Set();
 const typedAnswerLocalEditAt = new Map();
 const typedAnswerDisplayedVersions = new Map();
 const typedTypingProgressRows = new Set();
+const pendingAnswerRows = new Set();
+const locallySubmittedAnswers = new Map();
 const typedProgressRequests = new Map();
 const typedProgressPendingRequests = new Map();
 const typedProgressDebounceTimers = new Map();
@@ -3507,6 +3519,10 @@ let tableArrivalTimeout = null;
 const animatedAnswerKeys = new Set();
 const locallyPlayedAnswerSoundKeys = new Set();
 const pendingLocalAnswerSoundKeys = new Set();
+
+function getRoomAnswerPendingKey(tableId, rowId) {
+    return `${String(tableId)}:${String(rowId)}`;
+}
 
 async function api(payload, { keepalive = false, signal } = {}) {
     const response = await fetch(API_URL, {
@@ -3741,6 +3757,10 @@ function stopTimers() {
     studentTeacherChatReadAckIds.clear();
     studentChatAckedMessageIds.clear();
     studentTimersActive = false;
+    latestRoomStateResult = null;
+    locallySubmittedAnswerTableId = '';
+    locallySubmittedAnswers.clear();
+    pendingAnswerRows.clear();
     studentWriteTurn = null;
     studentWriteTurnReleaseRequest = null;
     studentWriteTurnQueue = [];
@@ -6446,6 +6466,26 @@ async function requestStudentWriteTurn() {
 
 function renderRoom(result) {
     document.getElementById('reconnect-button').hidden = true;
+    const incomingTable = result.room?.tableData;
+    const incomingTableId = String(incomingTable?.tableId || incomingTable?.title || '');
+    if (incomingTableId !== locallySubmittedAnswerTableId) {
+        locallySubmittedAnswerTableId = incomingTableId;
+        locallySubmittedAnswers.clear();
+    }
+    if (locallySubmittedAnswers.size) {
+        const answersByRow = new Map(
+            (result.answers || []).map(answer => [String(answer.rowId), answer])
+        );
+        locallySubmittedAnswers.forEach((answer, rowId) => {
+            if (answersByRow.has(rowId)) {
+                locallySubmittedAnswers.delete(rowId);
+            } else {
+                answersByRow.set(rowId, answer);
+            }
+        });
+        result = { ...result, answers: [...answersByRow.values()] };
+    }
+    latestRoomStateResult = result;
     const room = result.room || {};
     const table = room.tableData;
     const sharedDraft = room.state?.sharedDraft;
@@ -6818,11 +6858,11 @@ function renderRoom(result) {
         const answer = latestAnswers.get(String(row.rowId));
         if (answer) {
             typedAnswerReadOnlyDrafts.delete(String(row.rowId));
-            const answerKey = `${tableId}:${row.rowId}:${answer.updatedAt || answer.answer}`;
+            const answerKey = `${tableId}:${getStudentAnswerSoundKey(row.rowId, answer.answer)}`;
             if (!animatedAnswerKeys.has(answerKey)) {
                 animatedAnswerKeys.add(answerKey);
                 responseCell.classList.add('answer-flip-in');
-                const alreadyPlayedLocally = locallyPlayedAnswerSoundKeys.delete(
+                const alreadyPlayedLocally = locallyPlayedAnswerSoundKeys.has(
                     getStudentAnswerSoundKey(row.rowId, answer.answer)
                 );
                 const submittedLocally = pendingLocalAnswerSoundKeys.has(
@@ -7055,7 +7095,24 @@ function renderRoom(result) {
                 const colorLayer = document.createElement('span');
                 colorLayer.className = 'shared-draft-color-layer';
                 colorLayer.setAttribute('aria-hidden', 'true');
-                entry.append(colorLayer, input, submit);
+                const isValidating = pendingAnswerRows.has(
+                    getRoomAnswerPendingKey(tableId, rowId)
+                );
+                if (isValidating) {
+                    input.disabled = true;
+                    submit.disabled = true;
+                    submit.classList.add('is-loading');
+                    submit.setAttribute('aria-busy', 'true');
+                    submit.setAttribute('aria-label', 'Validando respuesta…');
+                    const validationStatus = document.createElement('span');
+                    validationStatus.className = 'typed-answer-status';
+                    validationStatus.setAttribute('role', 'status');
+                    validationStatus.setAttribute('aria-live', 'polite');
+                    validationStatus.textContent = 'Validando respuesta…';
+                    entry.append(colorLayer, input, submit, validationStatus);
+                } else {
+                    entry.append(colorLayer, input, submit);
+                }
                 const draftMatchesRow = String(sharedDraft?.rowId || '') === rowId;
                 const localEditedAt = typedAnswerLocalEditAt.get(rowId) || 0;
                 const serverUpdatedAt = Date.parse(sharedDraft?.updatedAt || '');
@@ -7159,7 +7216,11 @@ async function submitTypedAnswer(rowId, cell) {
         return;
     }
 
+    const submitLabel = submit.getAttribute('aria-label') || 'Comprobar respuesta';
     const pausesIdleCountdown = isStudentWriteTurnOwner() && studentWriteModeActive;
+    const currentTable = latestRoomStateResult?.room?.tableData;
+    const submittedTableId = String(currentTable?.tableId || currentTable?.title || '');
+    const pendingKey = getRoomAnswerPendingKey(submittedTableId, rowId);
     if (pausesIdleCountdown) {
         studentWriteTurnValidationRowId = String(rowId);
         clearStudentWriteTurnIdleCountdown();
@@ -7169,6 +7230,13 @@ async function submitTypedAnswer(rowId, cell) {
     submit.classList.add('is-loading');
     submit.setAttribute('aria-busy', 'true');
     cell.setAttribute('aria-busy', 'true');
+    pendingAnswerRows.add(pendingKey);
+    const validationStatus = document.createElement('span');
+    validationStatus.className = 'typed-answer-status';
+    validationStatus.setAttribute('role', 'status');
+    validationStatus.setAttribute('aria-live', 'polite');
+    validationStatus.textContent = 'Validando respuesta…';
+    cell.querySelector('.typed-answer-entry')?.append(validationStatus);
     const progressRowId = String(rowId);
     const wasTyping = typedTypingProgressRows.has(progressRowId);
     clearTypedProgressDebounceTimer(progressRowId);
@@ -7176,23 +7244,7 @@ async function submitTypedAnswer(rowId, cell) {
     let answerSubmitted = false;
     try {
         await typedProgressRequests.get(progressRowId);
-        await api({
-            action: 'setStudentProgress',
-            token: session.token,
-            roomId: ROOM_ID,
-            rowId,
-            phase: 'options',
-            options: []
-        });
-        await api({
-            action: 'setStudentProgress',
-            token: session.token,
-            roomId: ROOM_ID,
-            rowId,
-            phase: 'validating',
-            answer
-        });
-        await api({
+        const result = await api({
             action: 'submitAnswer',
             token: session.token,
             roomId: ROOM_ID,
@@ -7200,6 +7252,7 @@ async function submitTypedAnswer(rowId, cell) {
             answer
         });
         answerSubmitted = true;
+        pendingAnswerRows.delete(pendingKey);
         typedAnswerDrafts.delete(String(rowId));
         typedAnswerDraftBaseTexts.delete(String(rowId));
         typedAnswerChangedIndexes.delete(String(rowId));
@@ -7209,15 +7262,24 @@ async function submitTypedAnswer(rowId, cell) {
         typedAnswerLocalEditAt.delete(String(rowId));
         typedAnswerDisplayedVersions.delete(String(rowId));
         typedTypingProgressRows.delete(String(rowId));
-        await refreshRoom();
+        const answerSoundKey = getStudentAnswerSoundKey(rowId, answer);
+        locallyPlayedAnswerSoundKeys.add(answerSoundKey);
+        playSharedQuizResultSound(result.correct);
+        renderSubmittedAnswerImmediately(rowId, answer, result, submittedTableId);
+        void refreshRoom();
     } catch (error) {
+        pendingAnswerRows.delete(pendingKey);
         cell.removeAttribute('aria-busy');
         if (input.isConnected) {
             input.disabled = false;
             submit.disabled = false;
             submit.classList.remove('is-loading');
             submit.removeAttribute('aria-busy');
+            submit.setAttribute('aria-label', submitLabel);
+            cell.querySelector('.typed-answer-status')?.remove();
             input.focus();
+        } else if (latestRoomStateResult) {
+            renderRoom(latestRoomStateResult);
         }
         if (wasTyping && input.value.trim()) {
             typedTypingProgressRows.add(progressRowId);
@@ -7387,6 +7449,23 @@ function playSharedQuizResultSound(correct) {
     } catch (error) {}
 }
 
+function renderSubmittedAnswerImmediately(rowId, answer, result, tableId) {
+    const currentTable = latestRoomStateResult?.room?.tableData;
+    const currentTableId = String(currentTable?.tableId || currentTable?.title || '');
+    if (!latestRoomStateResult || currentTableId !== String(tableId)) return;
+
+    const answerResult = {
+        rowId: String(rowId),
+        userId: String(session?.sessionId || ''),
+        answer: String(answer || ''),
+        correct: Boolean(result.correct),
+        correctAnswer: String(result.correctAnswer || ''),
+        updatedAt: new Date().toISOString()
+    };
+    locallySubmittedAnswers.set(String(rowId), answerResult);
+    renderRoom(latestRoomStateResult);
+}
+
 function getStudentAnswerSoundKey(rowId, answer) {
     return `${String(rowId)}:${String(answer || '').trim().toLocaleLowerCase('es')}`;
 }
@@ -7461,19 +7540,13 @@ async function submitAnswer(rowId, answer, selectedButton) {
     const buttons = [...document.querySelectorAll('#quiz-options button')];
     buttons.forEach(button => { button.disabled = true; });
     const answerSoundKey = getStudentAnswerSoundKey(rowId, answer);
+    const currentTable = latestRoomStateResult?.room?.tableData;
+    const submittedTableId = String(currentTable?.tableId || currentTable?.title || '');
     pendingLocalAnswerSoundKeys.add(answerSoundKey);
     document.getElementById('quiz-validation-loading').hidden = false;
     document.getElementById('quiz-modal').setAttribute('aria-busy', 'true');
     showQuizFeedback('Validando respuesta…', null);
     try {
-        await api({
-            action: 'setStudentProgress',
-            token: session.token,
-            roomId: ROOM_ID,
-            rowId,
-            phase: 'validating',
-            answer
-        });
         const result = await api({
             action: 'submitAnswer',
             token: session.token,
@@ -7497,8 +7570,9 @@ async function submitAnswer(rowId, answer, selectedButton) {
         showQuizResult(result.correct);
         locallyPlayedAnswerSoundKeys.add(answerSoundKey);
         pendingLocalAnswerSoundKeys.delete(answerSoundKey);
+        renderSubmittedAnswerImmediately(rowId, answer, result, submittedTableId);
         document.querySelector('#quiz-modal .quiz-footer').hidden = false;
-        await refreshRoom();
+        void refreshRoom();
         let autoCloseStarted = false;
         const startAutoClose = () => {
             if (autoCloseStarted) return;
@@ -7522,20 +7596,6 @@ async function submitAnswer(rowId, answer, selectedButton) {
         }
     } catch (error) {
         pendingLocalAnswerSoundKeys.delete(answerSoundKey);
-        if (!isInvalidSessionError(error) && currentOptions.length) {
-            try {
-                await api({
-                    action: 'setStudentProgress',
-                    token: session.token,
-                    roomId: ROOM_ID,
-                    rowId,
-                    phase: 'options',
-                    options: currentOptions.map(option => option.text)
-                });
-            } catch (progressError) {
-                showRoomError(progressError);
-            }
-        }
         document.getElementById('quiz-validation-loading').hidden = true;
         document.getElementById('quiz-modal').removeAttribute('aria-busy');
         const canAnswer = Boolean(session?.token)

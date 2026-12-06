@@ -433,6 +433,82 @@
             border-color: var(--border-hover);
         }
 
+        .shared-student-turn-row {
+            display: flex;
+            align-items: stretch;
+            gap: 8px;
+        }
+
+        .shared-student-turn-row .shared-student-turn-button {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .shared-student-rank-button {
+            flex: 0 0 52px;
+            min-height: 46px;
+            margin: 6px 0;
+            padding: 8px;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            background: #fff;
+            color: #334155;
+            font-size: .9rem;
+            font-weight: 800;
+        }
+
+        .shared-student-rank-button:hover:not(:disabled) {
+            border-color: #6366f1;
+            background: #eef2ff;
+            color: #3730a3;
+        }
+
+        .shared-student-rank-button:focus-visible {
+            outline: 3px solid rgba(99, 102, 241, .35);
+            outline-offset: 2px;
+        }
+
+        .shared-student-rank-button:disabled {
+            cursor: not-allowed;
+            opacity: .48;
+        }
+
+        .shared-turn-rank-description {
+            margin: 0 0 14px;
+            color: #475569;
+            line-height: 1.5;
+        }
+
+        .shared-turn-rank-field {
+            display: grid;
+            gap: 7px;
+            color: #334155;
+            font-weight: 700;
+        }
+
+        .shared-turn-rank-field select {
+            min-height: 44px;
+            padding: 8px 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            background: #fff;
+            color: #0f172a;
+            font: inherit;
+        }
+
+        .shared-turn-rank-status {
+            min-height: 1.4em;
+            margin: 12px 0 0;
+            color: #475569;
+        }
+
+        .shared-turn-rank-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            margin-top: 16px;
+        }
+
         .shared-student-turn-button {
             display: flex;
             align-items: center;
@@ -4954,8 +5030,10 @@ function init() {
     document.addEventListener('keydown', event => {
         const projection = document.getElementById('projection-modal');
         const quizModal = document.getElementById('projection-quiz-modal');
+        const turnRankModal = document.getElementById('shared-turn-rank-modal');
         if (projection.classList.contains('active')
             && !quizModal.classList.contains('active')
+            && !turnRankModal.classList.contains('active')
             && event.key === 'ArrowLeft') {
             event.preventDefault();
             navigateProjectionSequence(-1);
@@ -4963,13 +5041,16 @@ function init() {
         }
         if (projection.classList.contains('active')
             && !quizModal.classList.contains('active')
+            && !turnRankModal.classList.contains('active')
             && event.key === 'ArrowRight') {
             event.preventDefault();
             navigateProjectionSequence(1);
             return;
         }
         if (event.key === 'Escape') {
-            if (document.getElementById('restore-defaults-modal').classList.contains('active')) {
+            if (turnRankModal.classList.contains('active')) {
+                closeSharedTurnRankModal();
+            } else if (document.getElementById('restore-defaults-modal').classList.contains('active')) {
                 closeRestoreDefaultsModal();
             } else if (document.getElementById('projection-selection-modal').classList.contains('active')) {
                 closeProjectionSelectionModal();
@@ -7238,6 +7319,27 @@ ellos/ellas/ustedes: comen</pre>
     </div>
 </div>
 
+<div class="modal-overlay" id="shared-turn-rank-modal" role="dialog" aria-modal="true" aria-labelledby="shared-turn-rank-title" aria-describedby="shared-turn-rank-description" onclick="if(event.target===this)closeSharedTurnRankModal()">
+    <div class="modal-card" style="max-width:460px;">
+        <div class="modal-header">
+            <h3 id="shared-turn-rank-title">Orden de espera</h3>
+            <button class="modal-close" type="button" onclick="closeSharedTurnRankModal()" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-body">
+            <p class="shared-turn-rank-description" id="shared-turn-rank-description">Elige el puesto de <strong id="shared-turn-rank-student"></strong> entre quienes esperan.</p>
+            <label class="shared-turn-rank-field" for="shared-turn-rank-position">
+                Puesto en la fila
+                <select id="shared-turn-rank-position"></select>
+            </label>
+            <p class="shared-turn-rank-status" id="shared-turn-rank-status" role="status" aria-live="polite"></p>
+            <div class="shared-turn-rank-actions">
+                <button class="btn-sec" type="button" onclick="closeSharedTurnRankModal()">Cancelar</button>
+                <button class="btn-main" id="shared-turn-rank-save" type="button" onclick="saveSharedTurnQueueRank()">Guardar puesto</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="projection-overlay" id="projection-modal" role="dialog" aria-modal="true" aria-label="Modo de exposición">
     <div class="shared-table-loading-overlay" id="shared-table-loading-overlay" role="status" aria-label="Actualizando tabla compartida" aria-live="polite">
         <span class="shared-table-loading-spinner" aria-hidden="true">
@@ -7311,6 +7413,9 @@ let sharedQuizSequenceDeferredTimer = null;
 let sharedCurrentResultInteractionKey = '';
 let sharedCurrentResultShownAt = 0;
 let sharedTurnRequestInFlight = false;
+let sharedWriteTurnQueue = [];
+let sharedTurnRankTargetSessionId = '';
+let sharedTurnRankReturnFocus = null;
 const SHARED_TEACHER_INTERACTION_POLL_DELAY_MS = 250;
 const sharedTurnButtonCheckTimers = new WeakMap();
 const sharedProjectionCellOriginals = new WeakMap();
@@ -8115,6 +8220,7 @@ async function refreshSharedOnlineUsers() {
             token: session.token
         });
         const students = result.users.filter(user => !user.isTeacher);
+        sharedWriteTurnQueue = Array.isArray(result.writeTurnQueue) ? result.writeTurnQueue : [];
         sharedOnlineUserNames.clear();
         students.forEach(user => {
             sharedOnlineUserNames.set(String(user.sessionId), user.displayName);
@@ -8141,6 +8247,8 @@ async function refreshSharedOnlineUsers() {
         students.forEach(user => {
             const userId = String(user.sessionId);
             const isActive = userId === activeResponderId;
+            const row = document.createElement('div');
+            row.className = 'shared-student-turn-row';
             const button = document.createElement('button');
             button.type = 'button';
             button.className = `btn-sec shared-student-turn-button${isActive ? ' is-active' : ''}`;
@@ -8167,12 +8275,15 @@ async function refreshSharedOnlineUsers() {
                 button.classList.add('is-loading');
                 button.setAttribute('aria-busy', 'true');
                 try {
-                    await sharedClassApi({
+                    const result = await sharedClassApi({
                         action: 'setActiveResponder',
                         token: session.token,
                         roomId: SHARED_CLASS_ROOM_ID,
                         activeResponderId: nextActiveResponderId
                     });
+                    if (Array.isArray(result.writeTurnQueue)) {
+                        sharedWriteTurnQueue = result.writeTurnQueue;
+                    }
                     sharedActiveResponderId = nextActiveResponderId;
                     if (!projectionQuizMode) closeProjectionQuizModal();
                     configureProjectionRevealCells();
@@ -8217,9 +8328,16 @@ async function refreshSharedOnlineUsers() {
                         item.classList.remove('is-loading');
                         item.removeAttribute('aria-busy');
                     });
+                    updateSharedTurnButtons(sharedActiveResponderId);
                 }
             });
-            list.append(button);
+            const rankButton = document.createElement('button');
+            rankButton.type = 'button';
+            rankButton.className = 'shared-student-rank-button';
+            rankButton.addEventListener('click', () =>
+                openSharedTurnRankModal(userId, user.displayName, rankButton));
+            row.append(button, rankButton);
+            list.append(row);
         });
         updateSharedTurnButtons(activeResponderId);
     } catch (error) {
@@ -8229,10 +8347,115 @@ async function refreshSharedOnlineUsers() {
     }
 }
 
+function openSharedTurnRankModal(sessionId, displayName, trigger) {
+    const queuePosition = sharedWriteTurnQueue.findIndex(
+        request => String(request.sessionId || '') === String(sessionId)
+    );
+    if (queuePosition < 0) return;
+
+    sharedTurnRankTargetSessionId = String(sessionId);
+    sharedTurnRankReturnFocus = trigger || document.activeElement;
+    document.getElementById('shared-turn-rank-student').textContent = displayName || 'el participante';
+    const select = document.getElementById('shared-turn-rank-position');
+    select.replaceChildren();
+    sharedWriteTurnQueue.forEach((request, index) => {
+        const option = document.createElement('option');
+        option.value = String(index + 1);
+        option.textContent = `${index + 1}. ${request.displayName || 'Alumno'}`;
+        select.append(option);
+    });
+    select.value = String(queuePosition + 1);
+    document.getElementById('shared-turn-rank-status').textContent = '';
+    document.getElementById('shared-turn-rank-save').disabled = false;
+
+    const modal = document.getElementById('shared-turn-rank-modal');
+    modal.classList.add('active');
+    select.focus();
+}
+
+function closeSharedTurnRankModal() {
+    document.getElementById('shared-turn-rank-modal').classList.remove('active');
+    sharedTurnRankTargetSessionId = '';
+    const returnFocus = sharedTurnRankReturnFocus;
+    sharedTurnRankReturnFocus = null;
+    if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus();
+}
+
+async function saveSharedTurnQueueRank() {
+    const session = getSharedTeacherSession();
+    const saveButton = document.getElementById('shared-turn-rank-save');
+    const status = document.getElementById('shared-turn-rank-status');
+    const targetSessionId = sharedTurnRankTargetSessionId;
+    const rank = Number(document.getElementById('shared-turn-rank-position').value);
+    if (!session?.token || !targetSessionId || !Number.isInteger(rank)) return;
+    if (sharedTurnRequestInFlight) return;
+    if (!sharedWriteTurnQueue.some(request => String(request.sessionId || '') === targetSessionId)) {
+        status.textContent = 'Este participante ya no está en la fila. Actualiza la lista e inténtalo de nuevo.';
+        return;
+    }
+
+    sharedTurnRequestInFlight = true;
+    saveButton.disabled = true;
+    updateSharedTurnButtons(sharedActiveResponderId);
+    status.textContent = 'Guardando el puesto…';
+    try {
+        const result = await sharedClassApi({
+            action: 'setWriteTurnQueueRank',
+            token: session.token,
+            roomId: SHARED_CLASS_ROOM_ID,
+            sessionId: targetSessionId,
+            rank
+        });
+        if (!Array.isArray(result.writeTurnQueue)) {
+            throw new Error('El backend no devolvió la fila actualizada.');
+        }
+        sharedWriteTurnQueue = result.writeTurnQueue;
+        if (Object.prototype.hasOwnProperty.call(result, 'activeResponderId')) {
+            sharedActiveResponderId = String(result.activeResponderId || '');
+        }
+        updateSharedTurnButtons(sharedActiveResponderId);
+        const rankedRequest = sharedWriteTurnQueue.find(
+            request => String(request.sessionId || '') === targetSessionId
+        );
+        if (!rankedRequest) throw new Error('El participante ya no aparece en la fila.');
+        const actualRank = sharedWriteTurnQueue.indexOf(rankedRequest) + 1;
+        closeSharedTurnRankModal();
+        document.getElementById('shared-teacher-status').textContent =
+            `${rankedRequest.displayName || 'El participante'} queda en el puesto ${actualRank}.`;
+    } catch (error) {
+        if (!handleExpiredSharedTeacherSession(error)) {
+            status.textContent = `No se pudo guardar el puesto: ${error.message}`;
+        }
+    } finally {
+        sharedTurnRequestInFlight = false;
+        if (document.getElementById('shared-turn-rank-modal').classList.contains('active')) {
+            saveButton.disabled = false;
+        }
+        updateSharedTurnButtons(sharedActiveResponderId);
+    }
+}
+
 function updateSharedTurnButtons(activeResponderId, successButton = null) {
     document.querySelectorAll('#shared-online-users .shared-student-turn-button').forEach(button => {
         const isActive = button.dataset.sessionId === activeResponderId;
         button.classList.toggle('is-active', isActive);
+        const queueIndex = sharedWriteTurnQueue.findIndex(
+            request => String(request.sessionId || '') === button.dataset.sessionId
+        );
+        const rankButton = button.nextElementSibling;
+        if (rankButton?.matches('.shared-student-rank-button')) {
+            rankButton.disabled = queueIndex < 0 || sharedTurnRequestInFlight;
+            rankButton.textContent = queueIndex >= 0 ? `#${queueIndex + 1}` : '↕';
+            rankButton.setAttribute(
+                'aria-label',
+                queueIndex >= 0
+                    ? `Cambiar puesto de espera de ${button.dataset.displayName}, ahora ${queueIndex + 1}`
+                    : `${button.dataset.displayName} no ha solicitado turno`
+            );
+            rankButton.title = queueIndex >= 0
+                ? `Cambiar puesto en la fila · ahora ${queueIndex + 1}`
+                : 'El participante debe solicitar turno antes de ordenar la espera.';
+        }
         const label = button.querySelector('.shared-student-turn-label');
         if (label) {
             label.textContent = `${isActive ? 'Quitar turno a' : 'Dar turno a'} ${button.dataset.displayName}`;

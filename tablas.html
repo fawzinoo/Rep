@@ -434,6 +434,7 @@
         }
 
         .shared-student-turn-row {
+            grid-column: 1 / -1;
             display: flex;
             align-items: stretch;
             gap: 8px;
@@ -444,6 +445,45 @@
         .shared-student-turn-row .shared-student-turn-button {
             flex: 1 1 auto;
             min-width: 0;
+        }
+
+        .shared-student-drag-handle {
+            flex: 0 0 42px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 42px;
+            min-height: 58px;
+            padding: 0;
+            border: 1px solid #dbeafe;
+            border-radius: 12px;
+            background: #f8fafc;
+            color: #64748b;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        .shared-student-drag-handle:active { cursor: grabbing; }
+        .shared-student-turn-row.is-dragging { opacity: .4; }
+
+        #shared-online-users {
+            display: grid;
+            gap: 10px;
+            max-height: min(42vh, 360px);
+            overflow-y: auto;
+        }
+
+        .shared-student-drop-indicator {
+            grid-column: 1 / -1;
+            height: 3px;
+            margin: -4px 8px;
+            border-radius: 4px;
+            background: linear-gradient(90deg, transparent, #7c3aed 10%, #7c3aed 90%, transparent);
+            box-shadow: 0 0 7px #7c3aed70;
+            pointer-events: none;
         }
 
         .shared-student-rank-button {
@@ -463,16 +503,31 @@
 
         @media (max-width: 560px) {
             .shared-student-turn-row {
-                flex-wrap: wrap;
+                display: grid;
+                grid-template-columns: 42px minmax(0, 1fr);
+                gap: 6px;
             }
 
             .shared-student-turn-row .shared-student-turn-button {
-                flex: 1 1 100%;
+                grid-column: 1 / -1;
+                grid-row: 1;
+            }
+
+            .shared-student-turn-row.has-waiting-rank .shared-student-turn-button {
+                grid-column: 2;
+            }
+
+            .shared-student-drag-handle {
+                grid-column: 1;
+                grid-row: 1;
             }
 
             .shared-student-rank-button {
+                grid-column: 2;
+                grid-row: 2;
+                justify-self: end;
                 min-height: 42px;
-                margin: 0 0 4px auto;
+                margin: 0 0 4px;
             }
         }
 
@@ -7335,7 +7390,7 @@ ellos/ellas/ustedes: comen</pre>
             <section id="shared-teacher-controls" hidden>
                 <p id="shared-teacher-status" role="status" style="margin-bottom:12px;"></p>
                 <h4 style="margin:12px 0 8px;">Alumnos conectados</h4>
-                <p style="margin:0 0 8px;color:#64748b;font-size:.86rem;line-height:1.45;">El alumno primero debe solicitar turno desde su página. Cuando aparezca en la fila, pulsa «Puesto» para cambiar su orden; su botón de nombre sigue asignando el turno inmediatamente.</p>
+                <p style="margin:0 0 8px;color:#64748b;font-size:.86rem;line-height:1.45;">Arrastra las filas en espera por el asa ⠿ para reordenarlas: el puesto 1 queda arriba y los siguientes debajo. También puedes pulsar «Puesto». El botón con el nombre asigna el turno inmediatamente.</p>
                 <div id="shared-online-users" aria-live="polite"></div>
                 <button class="btn-sec" id="shared-teacher-logout" type="button" style="margin-top:12px;">Cerrar sesión docente</button>
             </section>
@@ -8263,6 +8318,7 @@ async function refreshSharedOnlineUsers() {
             document.getElementById('shared-teacher-status').textContent =
                 `No se pudieron actualizar las respuestas del aula: ${error.message}`;
         }
+        bindSharedOnlineStudentQueueDrag(list);
         list.replaceChildren();
         if (!students.length) {
             list.textContent = 'Todavía no hay alumnos conectados.';
@@ -8271,8 +8327,19 @@ async function refreshSharedOnlineUsers() {
         students.forEach(user => {
             const userId = String(user.sessionId);
             const isActive = userId === activeResponderId;
+            const queueIndex = sharedWriteTurnQueue.findIndex(
+                request => String(request.sessionId || '') === userId
+            );
             const row = document.createElement('div');
             row.className = 'shared-student-turn-row';
+            row.dataset.sessionId = userId;
+            if (queueIndex >= 0) row.dataset.queueRank = String(queueIndex + 1);
+            row.draggable = queueIndex >= 0 && !sharedTurnRequestInFlight;
+            const dragHandle = document.createElement('span');
+            dragHandle.className = 'shared-student-drag-handle shared-chat-organizer-handle';
+            dragHandle.setAttribute('aria-hidden', 'true');
+            dragHandle.textContent = '⠿';
+            dragHandle.hidden = queueIndex < 0;
             const button = document.createElement('button');
             button.type = 'button';
             button.className = `btn-sec shared-student-turn-button${isActive ? ' is-active' : ''}`;
@@ -8363,7 +8430,7 @@ async function refreshSharedOnlineUsers() {
                 event.stopPropagation();
                 openSharedTurnRankModal(userId, user.displayName, rankButton);
             });
-            row.append(button, rankButton);
+            row.append(dragHandle, button, rankButton);
             list.append(row);
         });
         updateSharedTurnButtons(activeResponderId);
@@ -8466,6 +8533,180 @@ async function saveSharedTurnQueueRank() {
     }
 }
 
+function sortSharedOnlineStudentRowsByQueue(list = document.getElementById('shared-online-users')) {
+    if (!list) return;
+    const queuePosition = new Map(
+        sharedWriteTurnQueue.map((request, index) => [String(request.sessionId || ''), index])
+    );
+    const rows = [...list.querySelectorAll('.shared-student-turn-row')];
+    const originalOrder = new Map(rows.map((row, index) => [row, index]));
+    rows.sort((a, b) => {
+        const aPosition = queuePosition.get(a.dataset.sessionId);
+        const bPosition = queuePosition.get(b.dataset.sessionId);
+        if (aPosition !== undefined && bPosition !== undefined) return aPosition - bPosition;
+        if (aPosition !== undefined) return -1;
+        if (bPosition !== undefined) return 1;
+        return originalOrder.get(a) - originalOrder.get(b);
+    });
+    rows.forEach(row => list.append(row));
+}
+
+function updateSharedOnlineStudentDropIndicator(list, event) {
+    const sourceId = list.dataset.draggedSessionId;
+    const items = [...list.querySelectorAll('.shared-student-turn-row[data-queue-rank]')];
+    const sourceIndex = items.findIndex(item => item.dataset.sessionId === sourceId);
+    const bounds = list.getBoundingClientRect();
+    const atBeginning = event.clientY <= bounds.top + 36;
+    const atEnd = event.clientY >= bounds.bottom - 36;
+    let target = event.target instanceof Element
+        ? event.target.closest('.shared-student-turn-row[data-queue-rank]')
+        : null;
+    let placeAfterTarget;
+    if (items.length && sourceIndex >= 0 && atBeginning) {
+        list.scrollTop = 0;
+        target = items[0];
+        placeAfterTarget = false;
+    } else if (items.length && sourceIndex >= 0 && atEnd) {
+        list.scrollTop = list.scrollHeight;
+        target = items[items.length - 1];
+        placeAfterTarget = true;
+    }
+    const targetIndex = items.indexOf(target);
+    if (!target || sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) {
+        clearSharedOnlineStudentDropIndicator(list);
+        return;
+    }
+    let indicator = list.querySelector('.shared-student-drop-indicator');
+    if (!indicator) {
+        indicator = document.createElement('div');
+        indicator.className = 'shared-student-drop-indicator';
+        indicator.setAttribute('aria-hidden', 'true');
+    }
+    if (placeAfterTarget === undefined) placeAfterTarget = sourceIndex < targetIndex;
+    const reference = placeAfterTarget ? target.nextSibling : target;
+    if (indicator.parentElement !== list
+        || (indicator !== reference && indicator.nextSibling !== reference)) {
+        list.insertBefore(indicator, reference);
+    }
+    if (atBeginning) list.scrollTop = 0;
+    if (atEnd) list.scrollTop = list.scrollHeight;
+    list.dataset.dropTargetSessionId = target.dataset.sessionId;
+    list.dataset.dropAfterTarget = String(placeAfterTarget);
+}
+
+function clearSharedOnlineStudentDropIndicator(list = document.getElementById('shared-online-users')) {
+    if (!list) return;
+    list.querySelector('.shared-student-drop-indicator')?.remove();
+    delete list.dataset.dropTargetSessionId;
+    delete list.dataset.dropAfterTarget;
+}
+
+async function moveSharedTurnQueueItem(sourceId, targetId, placeAfterTarget) {
+    if (sharedTurnRequestInFlight || sourceId === targetId) return;
+    const session = getSharedTeacherSession();
+    if (!session?.token) return;
+    const originalQueue = sharedWriteTurnQueue;
+    const sourceIndex = originalQueue.findIndex(
+        request => String(request.sessionId || '') === sourceId
+    );
+    if (sourceIndex < 0) return;
+    const reorderedQueue = [...originalQueue];
+    const [movedRequest] = reorderedQueue.splice(sourceIndex, 1);
+    const targetIndex = reorderedQueue.findIndex(
+        request => String(request.sessionId || '') === targetId
+    );
+    if (!movedRequest || targetIndex < 0) return;
+    const newIndex = targetIndex + (placeAfterTarget ? 1 : 0);
+    if (newIndex === sourceIndex) return;
+    reorderedQueue.splice(newIndex, 0, movedRequest);
+
+    sharedTurnRequestInFlight = true;
+    sharedWriteTurnQueue = reorderedQueue;
+    updateSharedTurnButtons(sharedActiveResponderId);
+    document.getElementById('shared-teacher-status').textContent = 'Guardando el nuevo orden…';
+    let writeConfirmed = false;
+    try {
+        const result = await sharedClassApi({
+            action: 'setWriteTurnQueueRank',
+            token: session.token,
+            roomId: SHARED_CLASS_ROOM_ID,
+            sessionId: sourceId,
+            rank: newIndex + 1
+        });
+        if (!Array.isArray(result.writeTurnQueue)) {
+            throw new Error('El backend no devolvió la fila actualizada.');
+        }
+        writeConfirmed = true;
+        sharedWriteTurnQueue = result.writeTurnQueue;
+        if (Object.prototype.hasOwnProperty.call(result, 'activeResponderId')) {
+            sharedActiveResponderId = String(result.activeResponderId || '');
+        }
+        updateSharedTurnButtons(sharedActiveResponderId);
+        const actualRank = sharedWriteTurnQueue.findIndex(
+            request => String(request.sessionId || '') === sourceId
+        ) + 1;
+        if (actualRank < 1) throw new Error('El participante ya no aparece en la fila.');
+        document.getElementById('shared-teacher-status').textContent =
+            `${movedRequest.displayName || 'El participante'} queda en el puesto ${actualRank}.`;
+    } catch (error) {
+        if (!handleExpiredSharedTeacherSession(error)) {
+            if (!writeConfirmed) {
+                sharedWriteTurnQueue = originalQueue;
+                updateSharedTurnButtons(sharedActiveResponderId);
+            }
+            document.getElementById('shared-teacher-status').textContent =
+                `No se pudo guardar el orden: ${error.message}`;
+        }
+    } finally {
+        sharedTurnRequestInFlight = false;
+        updateSharedTurnButtons(sharedActiveResponderId);
+    }
+}
+
+function bindSharedOnlineStudentQueueDrag(list) {
+    if (list.dataset.queueDragHandlersAttached) return;
+    list.dataset.queueDragHandlersAttached = 'true';
+    list.addEventListener('dragstart', event => {
+        const row = event.target instanceof Element
+            ? event.target.closest('.shared-student-turn-row[data-queue-rank]')
+            : null;
+        if (!row || sharedTurnRequestInFlight) {
+            event.preventDefault();
+            return;
+        }
+        list.dataset.draggedSessionId = row.dataset.sessionId;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', row.dataset.sessionId);
+        row.classList.add('is-dragging');
+    });
+    list.addEventListener('dragend', () => {
+        list.querySelectorAll('.is-dragging').forEach(row => row.classList.remove('is-dragging'));
+        delete list.dataset.draggedSessionId;
+        clearSharedOnlineStudentDropIndicator(list);
+    });
+    list.addEventListener('dragover', event => {
+        if (!list.dataset.draggedSessionId) return;
+        event.preventDefault();
+        updateSharedOnlineStudentDropIndicator(list, event);
+    });
+    list.addEventListener('dragleave', event => {
+        if (!(event.relatedTarget instanceof Node) || !list.contains(event.relatedTarget)) {
+            clearSharedOnlineStudentDropIndicator(list);
+        }
+    });
+    list.addEventListener('drop', event => {
+        const sourceId = list.dataset.draggedSessionId;
+        const targetId = list.dataset.dropTargetSessionId;
+        const placeAfterTarget = list.dataset.dropAfterTarget === 'true';
+        if (!sourceId || !targetId) return;
+        event.preventDefault();
+        list.querySelectorAll('.is-dragging').forEach(row => row.classList.remove('is-dragging'));
+        delete list.dataset.draggedSessionId;
+        clearSharedOnlineStudentDropIndicator(list);
+        void moveSharedTurnQueueItem(sourceId, targetId, placeAfterTarget);
+    });
+}
+
 function updateSharedTurnButtons(activeResponderId, successButton = null) {
     document.querySelectorAll('#shared-online-users .shared-student-turn-button').forEach(button => {
         const isActive = button.dataset.sessionId === activeResponderId;
@@ -8473,6 +8714,18 @@ function updateSharedTurnButtons(activeResponderId, successButton = null) {
         const queueIndex = sharedWriteTurnQueue.findIndex(
             request => String(request.sessionId || '') === button.dataset.sessionId
         );
+        const row = button.closest('.shared-student-turn-row');
+        const dragHandle = button.previousElementSibling;
+        if (row) {
+            row.classList.toggle('has-waiting-rank', queueIndex >= 0);
+            row.draggable = queueIndex >= 0 && !sharedTurnRequestInFlight;
+            row.dataset.sessionId = button.dataset.sessionId;
+            if (queueIndex >= 0) row.dataset.queueRank = String(queueIndex + 1);
+            else delete row.dataset.queueRank;
+        }
+        if (dragHandle?.matches('.shared-student-drag-handle')) {
+            dragHandle.hidden = queueIndex < 0;
+        }
         const rankButton = button.nextElementSibling;
         if (rankButton?.matches('.shared-student-rank-button')) {
             rankButton.hidden = queueIndex < 0;
@@ -8499,6 +8752,9 @@ function updateSharedTurnButtons(activeResponderId, successButton = null) {
         const indicator = button.querySelector('.shared-student-turn-indicator');
         if (indicator) indicator.textContent = '';
     });
+    if (!document.getElementById('shared-online-users')?.dataset.draggedSessionId) {
+        sortSharedOnlineStudentRowsByQueue();
+    }
 }
 
 document.getElementById('shared-teacher-logout').addEventListener('click', async () => {

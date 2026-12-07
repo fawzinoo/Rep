@@ -985,26 +985,6 @@
             color: #e39b00;
         }
 
-        .dialog-users-movement {
-            min-width: 90px;
-            text-align: center;
-            font-size: 12px;
-            font-weight: 700;
-            white-space: nowrap;
-        }
-
-        .dialog-users-movement--up {
-            color: #16803c;
-        }
-
-        .dialog-users-movement--down {
-            color: #c62828;
-        }
-
-        .dialog-users-movement--same {
-            color: #64748b;
-        }
-
         .dialog-users-updated {
             margin: 0 0 8px;
             color: #64748b;
@@ -5994,14 +5974,12 @@
         const DIALOG_USERS_OPEN_KEY = 'dialog_users_open';
         const DIALOG_USERS_RESTORE_KEY = 'dialog_users_restore_after_reload';
         const DIALOG_USERS_RELOAD_KEY = 'dialog_users_reload_in_progress';
-        const DIALOG_USERS_POSITIONS_KEY = 'dialog_users_previous_positions';
 
         const clearDialogUserRestoreState = () => {
             try {
                 sessionStorage.removeItem(DIALOG_USERS_OPEN_KEY);
                 sessionStorage.removeItem(DIALOG_USERS_RESTORE_KEY);
                 sessionStorage.removeItem(DIALOG_USERS_RELOAD_KEY);
-                sessionStorage.removeItem(DIALOG_USERS_POSITIONS_KEY);
             } catch (error) {
                 console.warn('No se pudo limpiar el estado temporal de la lista de usuarios.', error);
             }
@@ -6076,7 +6054,7 @@
             table.className = 'dialog-users-table';
             const head = document.createElement('thead');
             const headingRow = document.createElement('tr');
-            ['Usuario', 'Intentos', 'Puntos totales', 'Movimiento'].forEach((label) => {
+            ['Usuario', 'Intentos', 'Puntos totales'].forEach((label) => {
                 const th = document.createElement('th');
                 th.textContent = label;
                 headingRow.appendChild(th);
@@ -6088,28 +6066,16 @@
             table.appendChild(body);
             content.appendChild(table);
 
-            let previousPositions = new Map();
-            try {
-                const savedPositions = JSON.parse(sessionStorage.getItem(DIALOG_USERS_POSITIONS_KEY) || '{}');
-                previousPositions = new Map(Object.entries(savedPositions));
-            } catch (error) {
-                console.warn('No se pudieron recuperar las posiciones anteriores del ranking.', error);
-            }
             const renderUsers = (currentUsers) => {
                 body.replaceChildren();
                 if (currentUsers.length === 0) {
                     const row = document.createElement('tr');
                     const cell = document.createElement('td');
-                    cell.colSpan = 4;
+                    cell.colSpan = 3;
                     cell.textContent = 'Todavía no hay usuarios registrados.';
                     row.appendChild(cell);
                     body.appendChild(row);
                     updated.textContent = `Actualizado: ${new Date().toLocaleTimeString('es')}`;
-                    try {
-                        sessionStorage.setItem(DIALOG_USERS_POSITIONS_KEY, JSON.stringify(Object.fromEntries(previousPositions)));
-                    } catch (error) {
-                        console.warn('No se pudieron guardar las posiciones del ranking.', error);
-                    }
                     return;
                 }
 
@@ -6130,33 +6096,9 @@
                     const pointsCell = document.createElement('td');
                     pointsCell.textContent = String(points);
                     row.appendChild(pointsCell);
-
-                    const identity = `${firstName}\u0000${surnameInitials}`.toLocaleLowerCase('es');
-                    const previousPosition = previousPositions.get(identity);
-                    const movementCell = document.createElement('td');
-                    movementCell.className = 'dialog-users-movement';
-                    if (previousPosition === undefined) {
-                        movementCell.textContent = '—';
-                    } else if (position < previousPosition) {
-                        movementCell.classList.add('dialog-users-movement--up');
-                        movementCell.textContent = `↑ Sube ${previousPosition - position}`;
-                    } else if (position > previousPosition) {
-                        movementCell.classList.add('dialog-users-movement--down');
-                        movementCell.textContent = `↓ Baja ${position - previousPosition}`;
-                    } else {
-                        movementCell.classList.add('dialog-users-movement--same');
-                        movementCell.textContent = '→ Mantiene';
-                    }
-                    row.appendChild(movementCell);
                     body.appendChild(row);
-                    previousPositions.set(identity, position);
                 });
                 updated.textContent = `Actualizado: ${new Date().toLocaleTimeString('es')}`;
-                try {
-                    sessionStorage.setItem(DIALOG_USERS_POSITIONS_KEY, JSON.stringify(Object.fromEntries(previousPositions)));
-                } catch (error) {
-                    console.warn('No se pudieron guardar las posiciones del ranking.', error);
-                }
             };
 
             renderUsers(users);

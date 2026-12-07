@@ -6010,6 +6010,40 @@
         });
 
         const dialogPointsSummaryElements = new Map();
+        const DIALOG_USERS_OPEN_KEY = 'dialog_users_open';
+        const DIALOG_USERS_RESTORE_KEY = 'dialog_users_restore_after_reload';
+        const DIALOG_USERS_RELOAD_KEY = 'dialog_users_reload_in_progress';
+        const DIALOG_USERS_POSITIONS_KEY = 'dialog_users_previous_positions';
+
+        const clearDialogUserRestoreState = () => {
+            try {
+                sessionStorage.removeItem(DIALOG_USERS_OPEN_KEY);
+                sessionStorage.removeItem(DIALOG_USERS_RESTORE_KEY);
+                sessionStorage.removeItem(DIALOG_USERS_RELOAD_KEY);
+                sessionStorage.removeItem(DIALOG_USERS_POSITIONS_KEY);
+            } catch (error) {
+                console.warn('No se pudo limpiar el estado temporal de la lista de usuarios.', error);
+            }
+        };
+
+        const preserveDialogUserListOnReload = () => {
+            try {
+                if (sessionStorage.getItem(DIALOG_USERS_OPEN_KEY) === 'true') {
+                    sessionStorage.setItem(DIALOG_USERS_RESTORE_KEY, 'true');
+                    sessionStorage.setItem(DIALOG_USERS_RELOAD_KEY, 'true');
+                }
+            } catch (error) {
+                console.warn('No se pudo conservar la lista de usuarios al recargar.', error);
+            }
+        };
+
+        window.addEventListener('beforeunload', preserveDialogUserListOnReload);
+        window.__restoreDialogUserListAfterReload = () => {
+            const usersButton = document.querySelector('.dialog-users-button');
+            if (!usersButton) return false;
+            usersButton.click();
+            return true;
+        };
 
         const loadDialogUserTotals = async (signal) => {
             const controller = new AbortController();
@@ -6073,7 +6107,13 @@
             table.appendChild(body);
             content.appendChild(table);
 
-            const previousPositions = new Map();
+            let previousPositions = new Map();
+            try {
+                const savedPositions = JSON.parse(sessionStorage.getItem(DIALOG_USERS_POSITIONS_KEY) || '{}');
+                previousPositions = new Map(Object.entries(savedPositions));
+            } catch (error) {
+                console.warn('No se pudieron recuperar las posiciones anteriores del ranking.', error);
+            }
             const renderUsers = (currentUsers) => {
                 body.replaceChildren();
                 if (currentUsers.length === 0) {
@@ -6084,6 +6124,11 @@
                     row.appendChild(cell);
                     body.appendChild(row);
                     updated.textContent = `Actualizado: ${new Date().toLocaleTimeString('es')}`;
+                    try {
+                        sessionStorage.setItem(DIALOG_USERS_POSITIONS_KEY, JSON.stringify(Object.fromEntries(previousPositions)));
+                    } catch (error) {
+                        console.warn('No se pudieron guardar las posiciones del ranking.', error);
+                    }
                     return;
                 }
 
@@ -6126,9 +6171,19 @@
                     previousPositions.set(identity, position);
                 });
                 updated.textContent = `Actualizado: ${new Date().toLocaleTimeString('es')}`;
+                try {
+                    sessionStorage.setItem(DIALOG_USERS_POSITIONS_KEY, JSON.stringify(Object.fromEntries(previousPositions)));
+                } catch (error) {
+                    console.warn('No se pudieron guardar las posiciones del ranking.', error);
+                }
             };
 
             renderUsers(users);
+            try {
+                sessionStorage.setItem(DIALOG_USERS_OPEN_KEY, 'true');
+            } catch (error) {
+                console.warn('No se pudo guardar el estado abierto de la lista de usuarios.', error);
+            }
             let refreshInProgress = false;
             let activeRequestController = null;
             let refreshTimer = null;
@@ -6137,6 +6192,7 @@
                 html: content,
                 width: 560,
                 confirmButtonText: 'Cerrar',
+                preConfirm: clearDialogUserRestoreState,
                 didOpen: () => {
                     refreshTimer = window.setInterval(async () => {
                         if (refreshInProgress || !content.isConnected) return;
@@ -6158,6 +6214,8 @@
                 willClose: () => {
                     window.clearInterval(refreshTimer);
                     activeRequestController?.abort();
+                    const reloadInProgress = sessionStorage.getItem(DIALOG_USERS_RELOAD_KEY) === 'true';
+                    if (!reloadInProgress && Swal.getDismissReason()) clearDialogUserRestoreState();
                 }
             });
         };
@@ -6654,7 +6712,21 @@
 
             document.addEventListener('DOMContentLoaded', () => {
                 // Al cargar, verificamos si tenemos acceso válido
-                if (!isStoredAccessValid()) {
+                const hasValidAccess = isStoredAccessValid();
+                let restoreDialogUsers = false;
+                if (hasValidAccess) {
+                    try {
+                        restoreDialogUsers = sessionStorage.getItem('dialog_users_restore_after_reload') === 'true';
+                        if (restoreDialogUsers) {
+                            sessionStorage.removeItem('dialog_users_restore_after_reload');
+                        }
+                        sessionStorage.removeItem('dialog_users_reload_in_progress');
+                    } catch (error) {
+                        console.warn('No se pudo recuperar el estado de la lista de usuarios.', error);
+                    }
+                }
+
+                if (!hasValidAccess) {
                     askForName();
                 } else {
                     const displayName = (displayKey, nameKey) => {
@@ -6670,12 +6742,29 @@
                         displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last)
                     );
                 }
+                if (restoreDialogUsers) {
+                    let restoreAttempts = 0;
+                    const restoreList = () => {
+                        if (window.__restoreDialogUserListAfterReload?.()) return;
+                        restoreAttempts += 1;
+                        if (restoreAttempts < 20) {
+                            window.setTimeout(restoreList, 500);
+                            return;
+                        }
+                        console.warn('No se encontró el botón para reabrir la lista de usuarios.');
+                    };
+                    window.setTimeout(restoreList, 300);
+                }
                 // Permitir que otros scripts disparen la comprobación manual
                 window.__forceAccessGateCheck = checkAccessAndPrompt;
 
                 // Recargar la página automáticamente cada 2 minutos (sin mostrar overlay de carga)
                 setTimeout(function () {
                     try {
+                        if (sessionStorage.getItem('dialog_users_open') === 'true') {
+                            sessionStorage.setItem('dialog_users_restore_after_reload', 'true');
+                            sessionStorage.setItem('dialog_users_reload_in_progress', 'true');
+                        }
                         sessionStorage.setItem('auto_reload_flag', 'true');
                     } catch (_) { }
                     location.reload();

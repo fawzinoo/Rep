@@ -5982,42 +5982,36 @@
             activityRenderers[id] = createVideoResultRenderer(id, cardId, { showPoints: true, showAttempts: true });
         });
 
-        let dialogUserRequestId = 0;
         const dialogPointsSummaryElements = new Map();
 
-        const loadDialogUserTotals = () => new Promise((resolve, reject) => {
-            const callbackName = `__dialogUsersCallback${++dialogUserRequestId}`;
-            const script = document.createElement('script');
-            let settled = false;
-            const finish = (callback, value) => {
-                if (settled) return;
-                settled = true;
-                window.clearTimeout(timeoutId);
-                delete window[callbackName];
-                script.remove();
-                callback(value);
-            };
-            const timeoutId = window.setTimeout(() => {
-                finish(reject, new Error('La solicitud de usuarios tardó demasiado.'));
-            }, 15000);
-
-            window[callbackName] = (response) => {
-                if (!response || response.ok !== true || !Array.isArray(response.users)) {
-                    finish(reject, new Error(response?.error || 'No se pudo cargar la lista de usuarios.'));
-                    return;
+        const loadDialogUserTotals = async () => {
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+            try {
+                const response = await fetch(SHEETS_WEB_APP_URL, {
+                    method: 'GET',
+                    mode: 'cors',
+                    cache: 'no-store',
+                    signal: controller.signal
+                });
+                if (!response.ok) {
+                    throw new Error(`La hoja respondió con el estado ${response.status}.`);
                 }
-                finish(resolve, response.users);
-            };
-            script.onerror = () => {
-                finish(reject, new Error('No se pudo conectar con la hoja de cálculo.'));
-            };
-            const requestUrl = new URL(SHEETS_WEB_APP_URL);
-            requestUrl.searchParams.set('callback', callbackName);
-            requestUrl.searchParams.set('t', String(Date.now()));
-            script.src = requestUrl.href;
-            script.async = true;
-            document.head.appendChild(script);
-        });
+
+                const result = await response.json();
+                if (!result || result.ok !== true || !Array.isArray(result.users)) {
+                    throw new Error(result?.error || 'La hoja devolvió una respuesta inválida.');
+                }
+                return result.users;
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    throw new Error('La solicitud de usuarios tardó demasiado.');
+                }
+                throw error;
+            } finally {
+                window.clearTimeout(timeoutId);
+            }
+        };
 
         const showDialogUserTotals = (users) => {
             const content = document.createElement('div');
@@ -6338,6 +6332,8 @@
             const STORAGE_KEYS = {
                 first: 'access_first_name',
                 last: 'access_last_name',
+                displayFirst: 'access_display_first_name',
+                displayLast: 'access_display_last_name',
                 code: 'access_code'
             };
             const SESSION_OK_KEY = 'access_gate_ok';
@@ -6352,6 +6348,7 @@
                 fetch(LOGIN_SHEETS_URL, {
                     method: 'POST',
                     mode: 'no-cors',
+                    keepalive: true,
                     headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
                     body: JSON.stringify({
                         eventType: 'login',
@@ -6377,6 +6374,8 @@
             function saveAccess(first, last, code, displayFirst = first, displayLast = last) {
                 localStorage.setItem(STORAGE_KEYS.first, first);
                 localStorage.setItem(STORAGE_KEYS.last, last);
+                localStorage.setItem(STORAGE_KEYS.displayFirst, displayFirst);
+                localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
                 localStorage.setItem(STORAGE_KEYS.code, code);
                 try { sessionStorage.setItem(SESSION_OK_KEY, 'true'); } catch (_) { }
                 window.dispatchEvent(new Event('studentidentitychange'));
@@ -6564,6 +6563,19 @@
                 // Al cargar, verificamos si tenemos acceso válido
                 if (!isStoredAccessValid()) {
                     askForName();
+                } else {
+                    const displayName = (displayKey, nameKey) => {
+                        const savedDisplayName = localStorage.getItem(displayKey);
+                        if (savedDisplayName) return savedDisplayName;
+                        return (localStorage.getItem(nameKey) || '').replace(
+                            /(^|[\s'-])([a-záéíóúüñ])/giu,
+                            (_, separator, letter) => `${separator}${letter.toLocaleUpperCase('es')}`
+                        );
+                    };
+                    sendLoginRecord(
+                        displayName(STORAGE_KEYS.displayFirst, STORAGE_KEYS.first),
+                        displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last)
+                    );
                 }
                 // Permitir que otros scripts disparen la comprobación manual
                 window.__forceAccessGateCheck = checkAccessAndPrompt;

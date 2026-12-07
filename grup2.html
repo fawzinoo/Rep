@@ -5866,8 +5866,8 @@
                 return 0;
             }
         };
-        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxaZjn4gI8iDe5M2-L4Iqw0FNr3-pgO5GVSw-m6ly54h1CD7SltqWBm_8oRPUzGAUvOnQ/exec';
-        let dialogResultSyncInitialized = false;
+        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzen5IDuOoS3V9DStPOMPD8fQwyJs05Nu05y0x4vP81XTdZUbz-Kz_Rfrs1tuSD_H0LLw/exec';
+        const dialogResultRequests = new Set();
         const getDialogResultSyncToken = (activityId, result) => {
             if (!Number.isFinite(result?.timestamp)) return null;
             try {
@@ -5876,19 +5876,6 @@
             } catch (error) {
                 console.warn(`No se pudo leer el bloqueo de ${activityId}.`, error);
                 return null;
-            }
-        };
-
-        const markExistingDialogResultsAsSynced = () => {
-            try {
-                dialogConfigs.forEach(({ id }) => {
-                    const result = JSON.parse(localStorage.getItem(`${id}LastResult`) || 'null');
-                    const syncToken = getDialogResultSyncToken(id, result);
-                    if (syncToken) localStorage.setItem(`${id}SheetsSyncExpiresAt`, syncToken);
-                });
-                dialogResultSyncInitialized = true;
-            } catch (error) {
-                console.warn('No se pudieron inicializar las marcas de sincronización de resultados.', error);
             }
         };
 
@@ -5953,14 +5940,11 @@
                 return;
             }
 
-            const syncKey = `${activityId}SheetsSyncExpiresAt`;
-            try {
-                if (localStorage.getItem(syncKey) === syncToken) return;
-                localStorage.setItem(syncKey, syncToken);
-            } catch (error) {
-                console.warn(`No se pudo guardar la marca de envío de ${activityId}.`, error);
-                return;
-            }
+            const submissionId = JSON.stringify([
+                activityId,
+                result.timestamp
+            ]);
+            if (dialogResultRequests.has(submissionId)) return;
 
             const payload = {
                 firstName,
@@ -5972,9 +5956,11 @@
                 total: result.total,
                 percent: result.correct / result.total,
                 attempt,
+                submissionId,
                 completedAt: completedAt.toISOString()
             };
 
+            dialogResultRequests.add(submissionId);
             fetch(SHEETS_WEB_APP_URL, {
                 method: 'POST',
                 mode: 'no-cors',
@@ -5983,17 +5969,12 @@
             }).then(() => {
                 console.info(`Solicitud de ${activityId} enviada; el navegador no puede confirmar la escritura en Sheets.`);
             }).catch((error) => {
-                try {
-                    if (localStorage.getItem(syncKey) === syncToken) localStorage.removeItem(syncKey);
-                } catch (storageError) {
-                    console.error(`No se pudo actualizar la marca de envío de ${activityId}.`, storageError);
-                }
+                dialogResultRequests.delete(submissionId);
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);
             });
         };
 
         const syncNewDialogResults = () => {
-            if (!dialogResultSyncInitialized) return;
             dialogConfigs.forEach(({ id }) => {
                 const rawResult = localStorage.getItem(`${id}LastResult`);
                 if (rawResult) sendDialogResultToSheet(id, rawResult);
@@ -6331,7 +6312,6 @@
 
         // Event listeners globales
         const initializeResultSync = () => {
-            markExistingDialogResultsAsSynced();
             renderAllBadges();
         };
         if (document.readyState === 'loading') {
@@ -6357,7 +6337,11 @@
         // Safari no dispara storage al volver atrás desde otra pestaña/iframe y usa bfcache.
         // Re-render al recuperar foco o al pageshow (incluye bfcache).
         window.addEventListener('focus', renderAllBadges);
-        window.addEventListener('pageshow', renderAllBadges);
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) dialogResultRequests.clear();
+            renderAllBadges();
+        });
+        window.addEventListener('online', syncNewDialogResults);
 
         // === FUNCIÓN PARA ABRIR ENLACES EN IFRAME ===
         function abrirEnIframe(url, nombreActividad) {
@@ -6488,7 +6472,7 @@
                 code: 'access_code'
             };
             const SESSION_OK_KEY = 'access_gate_ok';
-            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbxaZjn4gI8iDe5M2-L4Iqw0FNr3-pgO5GVSw-m6ly54h1CD7SltqWBm_8oRPUzGAUvOnQ/exec';
+            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbzen5IDuOoS3V9DStPOMPD8fQwyJs05Nu05y0x4vP81XTdZUbz-Kz_Rfrs1tuSD_H0LLw/exec';
 
             let gatePromptOpen = false;
             let loginRecordSent = false;

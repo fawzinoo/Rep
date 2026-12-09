@@ -1770,6 +1770,7 @@
 
         const persistParentResult = (state, detail = {}) => {
             if (!state) return;
+            let savedResult = null;
             try {
                 const payload = {
                     state,
@@ -1779,10 +1780,24 @@
                     total: Number.isFinite(detail.total) ? detail.total : null,
                     timestamp: Date.now()
                 };
-                localStorage.setItem(PARENT_RESULT_KEY, JSON.stringify(payload));
+                savedResult = JSON.stringify(payload);
+                localStorage.setItem(PARENT_RESULT_KEY, savedResult);
             } catch (_) { }
             if (Number.isFinite(detail.expiresAt)) {
                 persistParentLock(detail.expiresAt);
+            }
+            if (savedResult && detail.sendToSheet === true) {
+                try {
+                    const sendResult = window.parent?.sendDialogResultToSheet;
+                    if (typeof sendResult === 'function') {
+                        const request = sendResult(ACTIVITY_ID, savedResult);
+                        request?.catch?.((error) => {
+                            console.error(`No se pudo enviar el resultado de ${ACTIVITY_ID} a Sheets.`, error);
+                        });
+                    }
+                } catch (error) {
+                    console.error(`No se pudo iniciar el envío del resultado de ${ACTIVITY_ID} a Sheets.`, error);
+                }
             }
         };
 
@@ -3198,6 +3213,7 @@
             const resultState = computeResultState(score, totalQuestions);
             const retryExpiresAt = Date.now() + retryDelayMs;
             persistParentResult(resultState, {
+                sendToSheet: true,
                 percent,
                 correct: score,
                 total: totalQuestions,

@@ -3200,7 +3200,40 @@
         };
 
         const restoreQuizStateFromStorage = () => {
-            const saved = storageSnapshot?.quiz;
+            let saved = storageSnapshot?.quiz;
+            let activeLockExpiresAt = null;
+            try {
+                const lock = JSON.parse(localStorage.getItem(PARENT_LOCK_KEY) || 'null');
+                if (Number.isFinite(lock?.expiresAt) && lock.expiresAt > Date.now()) {
+                    activeLockExpiresAt = lock.expiresAt;
+                }
+            } catch (error) {
+                console.warn(`No se pudo restaurar el bloqueo de ${ACTIVITY_ID}.`, error);
+            }
+
+            if (activeLockExpiresAt) {
+                let result = null;
+                try {
+                    result = JSON.parse(localStorage.getItem(PARENT_RESULT_KEY) || 'null');
+                } catch (_) { }
+                const storedScore = Number.isInteger(result?.correct)
+                    ? result.correct
+                    : (Number.isInteger(saved?.score) ? saved.score : 0);
+                score = Math.min(Math.max(storedScore, 0), totalQuestions);
+                currentQuestionIndex = totalQuestions - 1;
+                const elapsedMs = Number.isFinite(saved?.elapsedMs) ? saved.elapsedMs : 0;
+                if (elapsedMs > 0) quizStartTime = Date.now() - elapsedMs;
+                persistQuizState({
+                    status: 'cooldown',
+                    currentQuestionIndex,
+                    percent: Math.round((score / totalQuestions) * 100),
+                    retryRemainingMs: Math.max(0, activeLockExpiresAt - Date.now()),
+                    retryExpiresAt: activeLockExpiresAt,
+                    elapsedMs
+                });
+                saved = storageSnapshot?.quiz;
+            }
+
             if (!saved || !saved.status || saved.status === 'idle') return false;
 
             const savedIdx = Number(saved.currentQuestionIndex);
@@ -3230,8 +3263,9 @@
             applyStoredQuestionOrder(saved);
 
             if (saved.status === 'cooldown') {
-                const remaining = saved.retryExpiresAt
-                    ? Math.max(0, saved.retryExpiresAt - Date.now())
+                const retryExpiresAt = activeLockExpiresAt || (Number.isFinite(saved.retryExpiresAt) ? saved.retryExpiresAt : null);
+                const remaining = retryExpiresAt
+                    ? Math.max(0, retryExpiresAt - Date.now())
                     : Math.max(0, saved.retryRemainingMs ?? 0);
                 if (remaining <= 0) {
                     persistQuizState({ status: 'idle', retryRemainingMs: 0, retryExpiresAt: null });
@@ -3242,12 +3276,8 @@
                     ? saved.percent
                     : Math.round((score / totalQuestions) * 100);
                 const elapsedMsVal = Number.isFinite(saved.elapsedMs) ? saved.elapsedMs : 0;
-                persistParentResult(computeResultState(score, totalQuestions), {
-                    percent,
-                    correct: score,
-                    total: totalQuestions,
-                    expiresAt: saved.retryExpiresAt || (Date.now() + remaining)
-                });
+                const restoredExpiresAt = retryExpiresAt || (Date.now() + remaining);
+                persistParentLock(restoredExpiresAt);
                 renderResultsUI({
                     scoreVal: score,
                     totalVal: totalQuestions,
@@ -3255,7 +3285,7 @@
                     elapsedMsVal,
                     stateVal: computeResultState(score, totalQuestions)
                 });
-                startRetryCountdown(remaining, saved.retryExpiresAt, elapsedMsVal);
+                startRetryCountdown(remaining, restoredExpiresAt, elapsedMsVal);
                 setStatus(`Quiz finalizado. ${score}/${totalQuestions}.`);
                 return true;
             }

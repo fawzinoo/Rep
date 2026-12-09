@@ -6019,11 +6019,11 @@
         const sheetSyncButton = document.getElementById('sheetSyncButton');
         const sheetSyncStatus = document.getElementById('sheetSyncStatus');
         sheetSyncButton?.addEventListener('click', async () => {
-            const label = sheetSyncButton.querySelector('span');
-            const originalLabel = label?.textContent || 'Sincronizar';
             sheetSyncButton.disabled = true;
             sheetSyncButton.classList.add('is-syncing');
-            if (label) label.textContent = 'Enviando…';
+            if (sheetSyncStatus) sheetSyncStatus.textContent = 'Sincronizando los resultados guardados…';
+            let modalIcon = 'success';
+            let modalMessage = '';
 
             try {
                 const requests = dialogConfigs.flatMap(({ id }) => {
@@ -6033,22 +6033,29 @@
                 const outcomes = await Promise.all(requests);
                 const sentCount = outcomes.filter(Boolean).length;
                 const skippedCount = outcomes.length - sentCount;
-                const message = outcomes.length === 0
-                    ? 'No hay resultados locales para sincronizar.'
-                    : `Solicitudes enviadas: ${sentCount}. No se pudo enviar: ${skippedCount}. Google Sheets debe confirmar el guardado al actualizar la clasificación.`;
-                if (sheetSyncStatus) sheetSyncStatus.textContent = message;
-                if (label) label.textContent = sentCount ? 'Enviado' : 'Reintentar';
+                if (outcomes.length === 0) {
+                    modalIcon = 'info';
+                    modalMessage = 'No hay resultados guardados localmente para sincronizar.';
+                } else {
+                    modalIcon = skippedCount === 0 ? 'success' : 'warning';
+                    modalMessage = `Solicitudes enviadas: ${sentCount}. No se pudo enviar: ${skippedCount}. El navegador no puede confirmar si Google Sheets guardó los datos; compruébalo actualizando la clasificación.`;
+                }
             } catch (error) {
                 console.error('No se pudieron sincronizar los resultados locales.', error);
-                if (sheetSyncStatus) sheetSyncStatus.textContent = 'No se pudieron sincronizar los resultados. Comprueba la conexión e inténtalo de nuevo.';
-                if (label) label.textContent = 'Reintentar';
+                modalIcon = 'error';
+                modalMessage = 'No se pudieron sincronizar los resultados. Comprueba la conexión e inténtalo de nuevo.';
             } finally {
                 sheetSyncButton.disabled = false;
                 sheetSyncButton.classList.remove('is-syncing');
-                window.setTimeout(() => {
-                    if (label?.isConnected) label.textContent = originalLabel;
-                }, 3000);
             }
+
+            if (sheetSyncStatus) sheetSyncStatus.textContent = modalMessage;
+            await Swal.fire({
+                icon: modalIcon,
+                title: 'Sincronización terminada',
+                text: modalMessage,
+                confirmButtonText: 'Cerrar'
+            });
         });
 
         const activityConfigs = [...videoConfigs, ...dialogConfigs];

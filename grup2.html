@@ -5990,13 +5990,21 @@
 
             const request = fetch(SHEETS_WEB_APP_URL, {
                 method: 'POST',
-                mode: 'no-cors',
+                mode: 'cors',
                 headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
                 body: JSON.stringify(payload),
                 keepalive: true
             }).then((response) => {
-                if (response.type !== 'opaque') dialogResultsSent.add(submissionId);
-                console.info(`Solicitud de ${activityId} enviada; el navegador no puede confirmar la escritura en Sheets.`);
+                if (!response.ok || response.type === 'opaque') {
+                    throw new Error(`Sheets respondió con el estado ${response.status || 'desconocido'}.`);
+                }
+                return response.json();
+            }).then((result) => {
+                if (result?.ok !== true) {
+                    throw new Error(result?.error || 'Sheets no confirmó el registro.');
+                }
+                dialogResultsSent.add(submissionId);
+                console.info(`Resultado de ${activityId} confirmado por Sheets.`);
                 return true;
             }).catch((error) => {
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);

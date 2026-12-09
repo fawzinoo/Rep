@@ -5907,7 +5907,7 @@
             }
         };
         const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwvyIMKdOzCbF2ka0upCOgWUpypz3Z8HAONL8rJPCm3lmCq5oHHXrWxyHkicvajW0nd3w/exec';
-        const dialogResultRequests = new Set();
+        const dialogResultRequests = new Map();
         const dialogResultsSent = new Set();
 
         const sendDialogResultToSheet = (activityId, rawResult, { force = false } = {}) => {
@@ -5970,12 +5970,9 @@
                 activityId,
                 result.timestamp
             ]);
-            if (
-                dialogResultRequests.has(submissionId) ||
-                (!force && dialogResultsSent.has(submissionId))
-            ) {
-                return Promise.resolve(false);
-            }
+            const inFlightRequest = dialogResultRequests.get(submissionId);
+            if (inFlightRequest) return inFlightRequest;
+            if (!force && dialogResultsSent.has(submissionId)) return Promise.resolve(true);
 
             const payload = {
                 firstName,
@@ -5991,8 +5988,7 @@
                 completedAt: completedAt.toISOString()
             };
 
-            dialogResultRequests.add(submissionId);
-            return fetch(SHEETS_WEB_APP_URL, {
+            const request = fetch(SHEETS_WEB_APP_URL, {
                 method: 'POST',
                 mode: 'no-cors',
                 headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -6007,6 +6003,8 @@
             }).finally(() => {
                 dialogResultRequests.delete(submissionId);
             });
+            dialogResultRequests.set(submissionId, request);
+            return request;
         };
 
         const syncNewDialogResults = () => {
@@ -6023,6 +6021,7 @@
             sheetSyncButton.classList.add('is-syncing');
             if (sheetSyncStatus) sheetSyncStatus.textContent = 'Sincronizando los resultados guardados…';
             let modalIcon = 'success';
+            let modalTitle = '¡Listo!';
             let modalMessage = '';
 
             try {
@@ -6031,19 +6030,22 @@
                     return rawResult ? [sendDialogResultToSheet(id, rawResult, { force: true })] : [];
                 });
                 const outcomes = await Promise.all(requests);
-                const sentCount = outcomes.filter(Boolean).length;
-                const skippedCount = outcomes.length - sentCount;
                 if (outcomes.length === 0) {
                     modalIcon = 'info';
-                    modalMessage = 'No hay resultados guardados localmente para sincronizar.';
+                    modalTitle = 'Todo al día';
+                    modalMessage = 'No había datos para enviar.';
+                } else if (outcomes.every(Boolean)) {
+                    modalMessage = 'Se enviaron los datos.';
                 } else {
-                    modalIcon = skippedCount === 0 ? 'success' : 'warning';
-                    modalMessage = `Solicitudes enviadas: ${sentCount}. No se pudo enviar: ${skippedCount}. El navegador no puede confirmar si Google Sheets guardó los datos; compruébalo actualizando la clasificación.`;
+                    modalIcon = 'warning';
+                    modalTitle = 'Inténtalo de nuevo';
+                    modalMessage = 'No se pudieron enviar algunos datos.';
                 }
             } catch (error) {
                 console.error('No se pudieron sincronizar los resultados locales.', error);
                 modalIcon = 'error';
-                modalMessage = 'No se pudieron sincronizar los resultados. Comprueba la conexión e inténtalo de nuevo.';
+                modalTitle = 'Inténtalo de nuevo';
+                modalMessage = 'No se pudieron enviar los datos. Comprueba la conexión e inténtalo de nuevo.';
             } finally {
                 sheetSyncButton.disabled = false;
                 sheetSyncButton.classList.remove('is-syncing');
@@ -6052,7 +6054,7 @@
             if (sheetSyncStatus) sheetSyncStatus.textContent = modalMessage;
             await Swal.fire({
                 icon: modalIcon,
-                title: 'Sincronización terminada',
+                title: modalTitle,
                 text: modalMessage,
                 confirmButtonText: 'Cerrar'
             });

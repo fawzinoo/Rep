@@ -93,14 +93,28 @@
             z-index: 10;
         }
 
-        .student-name-pill {
+        .student-status-row {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 9px;
+            flex-wrap: wrap;
+            gap: 8px;
             width: fit-content;
-            max-width: calc(100% - 24px);
+            max-width: calc(100% - 16px);
             margin: 10px auto 12px;
+        }
+
+        .student-status-row[hidden] {
+            display: none;
+        }
+
+        .student-name-pill,
+        .sheet-sync-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 9px;
+            min-height: 46px;
             padding: 8px 14px;
             border: 1px solid rgba(8, 56, 215, 0.16);
             border-radius: 999px;
@@ -113,6 +127,40 @@
 
         .student-name-pill[hidden] {
             display: none;
+        }
+
+        .sheet-sync-button {
+            width: 46px;
+            padding: 8px;
+            cursor: pointer;
+            font: inherit;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .sheet-sync-button:disabled {
+            cursor: wait;
+            opacity: 0.65;
+        }
+
+        .sheet-sync-button:focus-visible {
+            outline: 3px solid rgba(49, 95, 194, 0.35);
+            outline-offset: 2px;
+        }
+
+        .sheet-sync-button.is-syncing i {
+            animation: globalSpin 0.9s linear infinite;
+        }
+
+        .visually-hidden {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0;
         }
 
         .student-name-pill > i {
@@ -1935,10 +1983,17 @@
         </a>
         Español A1
     </header>
-    <div id="studentNamePill" class="student-name-pill" role="status" hidden>
-        <i class="fas fa-user" aria-hidden="true"></i>
-        <span id="studentNameText"></span>
-        <span id="studentSurnameInitials" class="student-name-initials"></span>
+    <div id="studentStatusRow" class="student-status-row" hidden>
+        <div id="studentNamePill" class="student-name-pill" role="status">
+            <i class="fas fa-user" aria-hidden="true"></i>
+            <span id="studentNameText"></span>
+            <span id="studentSurnameInitials" class="student-name-initials"></span>
+        </div>
+        <button id="sheetSyncButton" class="sheet-sync-button" type="button" aria-label="Sincronizar resultados pendientes con Google Sheets">
+            <i class="fas fa-sync-alt" aria-hidden="true"></i>
+            <span class="visually-hidden">Sincronizar</span>
+        </button>
+        <span id="sheetSyncStatus" class="visually-hidden" aria-live="polite"></span>
     </div>
     <div id="contactModal" class="contact-modal" aria-hidden="true">
         <div class="contact-modal-card" role="dialog" aria-modal="true" aria-labelledby="contactModalTitle">
@@ -4957,7 +5012,8 @@
 
         const updateStudentNamePill = () => {
             const pill = document.getElementById('studentNamePill');
-            if (!pill) return;
+            const statusRow = document.getElementById('studentStatusRow');
+            if (!pill || !statusRow) return;
 
             const storedIdentity = readStoredIdentity();
             let firstName = '';
@@ -4971,7 +5027,7 @@
             lastName = String(lastName).trim();
             const initials = Array.from(lastName.replace(/[^\p{L}]/gu, '')).slice(0, 2).join('').toLocaleUpperCase('es');
             if (!firstName || !initials) {
-                pill.hidden = true;
+                statusRow.hidden = true;
                 return;
             }
 
@@ -4979,7 +5035,7 @@
             document.getElementById('studentNameText').textContent = displayName;
             document.getElementById('studentSurnameInitials').textContent = initials;
             pill.setAttribute('aria-label', `Usuario ${displayName}, apellido ${initials}`);
-            pill.hidden = false;
+            statusRow.hidden = false;
         };
         window.addEventListener('studentidentitychange', updateStudentNamePill);
         updateStudentNamePill();
@@ -5852,24 +5908,15 @@
         };
         const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwvyIMKdOzCbF2ka0upCOgWUpypz3Z8HAONL8rJPCm3lmCq5oHHXrWxyHkicvajW0nd3w/exec';
         const dialogResultRequests = new Set();
-        const getDialogResultSyncToken = (activityId, result) => {
-            if (!Number.isFinite(result?.timestamp)) return null;
-            try {
-                const lock = JSON.parse(localStorage.getItem(`${activityId}QuizLockState`) || 'null');
-                return Number.isFinite(lock?.expiresAt) ? String(lock.expiresAt) : null;
-            } catch (error) {
-                console.warn(`No se pudo leer el bloqueo de ${activityId}.`, error);
-                return null;
-            }
-        };
+        const dialogResultsSent = new Set();
 
-        const sendDialogResultToSheet = (activityId, rawResult) => {
+        const sendDialogResultToSheet = (activityId, rawResult, { force = false } = {}) => {
             let result;
             try {
                 result = JSON.parse(rawResult);
             } catch (error) {
                 console.warn(`No se pudo interpretar el resultado de ${activityId}.`, error);
-                return;
+                return Promise.resolve(false);
             }
 
             if (
@@ -5880,12 +5927,7 @@
                 !Number.isFinite(result.timestamp)
             ) {
                 console.warn(`No se envió el resultado de ${activityId}: sus datos están incompletos o no son válidos.`);
-                return;
-            }
-            const syncToken = getDialogResultSyncToken(activityId, result);
-            if (!syncToken) {
-                console.warn(`No se envió el resultado de ${activityId}: no hay un bloqueo de intento válido.`);
-                return;
+                return Promise.resolve(false);
             }
 
             const unitNumber = /^u(\d+)t\d+$/i.exec(activityId)?.[1];
@@ -5910,25 +5952,30 @@
                 ).trim();
             } catch (error) {
                 console.warn('No se pudieron leer el nombre y los apellidos del usuario.', error);
-                return;
+                return Promise.resolve(false);
             }
 
             if (!firstName || !lastName || !unitNumber || !topic || Number.isNaN(completedAt.getTime())) {
                 console.warn(`No se envió el resultado de ${activityId}: falta la identidad o la información del tema.`);
-                return;
+                return Promise.resolve(false);
             }
 
             const attempt = getDialogAttemptCount(activityId);
             if (!Number.isInteger(attempt) || attempt < 1) {
                 console.warn(`No se pudo determinar el número de intento de ${activityId}.`);
-                return;
+                return Promise.resolve(false);
             }
 
             const submissionId = JSON.stringify([
                 activityId,
                 result.timestamp
             ]);
-            if (dialogResultRequests.has(submissionId)) return;
+            if (
+                dialogResultRequests.has(submissionId) ||
+                (!force && dialogResultsSent.has(submissionId))
+            ) {
+                return Promise.resolve(false);
+            }
 
             const payload = {
                 firstName,
@@ -5945,16 +5992,20 @@
             };
 
             dialogResultRequests.add(submissionId);
-            fetch(SHEETS_WEB_APP_URL, {
+            return fetch(SHEETS_WEB_APP_URL, {
                 method: 'POST',
                 mode: 'no-cors',
                 headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
                 body: JSON.stringify(payload)
             }).then(() => {
+                dialogResultsSent.add(submissionId);
                 console.info(`Solicitud de ${activityId} enviada; el navegador no puede confirmar la escritura en Sheets.`);
+                return true;
             }).catch((error) => {
-                dialogResultRequests.delete(submissionId);
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);
+                return false;
+            }).finally(() => {
+                dialogResultRequests.delete(submissionId);
             });
         };
 
@@ -5964,6 +6015,41 @@
                 if (rawResult) sendDialogResultToSheet(id, rawResult);
             });
         };
+
+        const sheetSyncButton = document.getElementById('sheetSyncButton');
+        const sheetSyncStatus = document.getElementById('sheetSyncStatus');
+        sheetSyncButton?.addEventListener('click', async () => {
+            const label = sheetSyncButton.querySelector('span');
+            const originalLabel = label?.textContent || 'Sincronizar';
+            sheetSyncButton.disabled = true;
+            sheetSyncButton.classList.add('is-syncing');
+            if (label) label.textContent = 'Enviando…';
+
+            try {
+                const requests = dialogConfigs.flatMap(({ id }) => {
+                    const rawResult = localStorage.getItem(`${id}LastResult`);
+                    return rawResult ? [sendDialogResultToSheet(id, rawResult, { force: true })] : [];
+                });
+                const outcomes = await Promise.all(requests);
+                const sentCount = outcomes.filter(Boolean).length;
+                const skippedCount = outcomes.length - sentCount;
+                const message = outcomes.length === 0
+                    ? 'No hay resultados locales para sincronizar.'
+                    : `Solicitudes enviadas: ${sentCount}. No se pudo enviar: ${skippedCount}. Google Sheets debe confirmar el guardado al actualizar la clasificación.`;
+                if (sheetSyncStatus) sheetSyncStatus.textContent = message;
+                if (label) label.textContent = sentCount ? 'Enviado' : 'Reintentar';
+            } catch (error) {
+                console.error('No se pudieron sincronizar los resultados locales.', error);
+                if (sheetSyncStatus) sheetSyncStatus.textContent = 'No se pudieron sincronizar los resultados. Comprueba la conexión e inténtalo de nuevo.';
+                if (label) label.textContent = 'Reintentar';
+            } finally {
+                sheetSyncButton.disabled = false;
+                sheetSyncButton.classList.remove('is-syncing');
+                window.setTimeout(() => {
+                    if (label?.isConnected) label.textContent = originalLabel;
+                }, 3000);
+            }
+        });
 
         const activityConfigs = [...videoConfigs, ...dialogConfigs];
         const activityRenderers = {};

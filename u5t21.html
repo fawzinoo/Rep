@@ -3230,6 +3230,7 @@
         const restoreQuizStateFromStorage = () => {
             let saved = storageSnapshot?.quiz;
             let activeLockExpiresAt = null;
+            let result = null;
             try {
                 const lock = JSON.parse(localStorage.getItem(PARENT_LOCK_KEY) || 'null');
                 if (Number.isFinite(lock?.expiresAt) && lock.expiresAt > Date.now()) {
@@ -3238,12 +3239,29 @@
             } catch (error) {
                 console.warn(`No se pudo restaurar el bloqueo de ${ACTIVITY_ID}.`, error);
             }
+            try {
+                result = JSON.parse(localStorage.getItem(PARENT_RESULT_KEY) || 'null');
+            } catch (error) {
+                console.warn(`No se pudo restaurar el resultado de ${ACTIVITY_ID}.`, error);
+            }
+
+            if (
+                !activeLockExpiresAt &&
+                Number.isFinite(result?.timestamp) &&
+                Number.isInteger(result?.correct) &&
+                Number.isInteger(result?.total) &&
+                result.correct >= 0 &&
+                result.total > 0 &&
+                result.correct <= result.total
+            ) {
+                const resultLockExpiresAt = result.timestamp + retryDelayMs;
+                if (resultLockExpiresAt > Date.now()) {
+                    activeLockExpiresAt = resultLockExpiresAt;
+                    persistParentLock(resultLockExpiresAt);
+                }
+            }
 
             if (activeLockExpiresAt) {
-                let result = null;
-                try {
-                    result = JSON.parse(localStorage.getItem(PARENT_RESULT_KEY) || 'null');
-                } catch (_) { }
                 const storedScore = Number.isInteger(result?.correct)
                     ? result.correct
                     : (Number.isInteger(saved?.score) ? saved.score : 0);

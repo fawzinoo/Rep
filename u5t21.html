@@ -1750,7 +1750,50 @@
         const PARENT_RESULT_KEY = `${ACTIVITY_ID}LastResult`;
         const PARENT_LOCK_KEY = `${ACTIVITY_ID}QuizLockState`;
 
+        const readQuizUrlState = () => {
+            try {
+                const params = new URLSearchParams(window.location.hash.slice(1));
+                const raw = params.get(`${ACTIVITY_ID}-state`);
+                if (!raw) return null;
+                const state = JSON.parse(raw);
+                if (
+                    state?.version !== 1 ||
+                    !['in-progress', 'answered', 'cooldown'].includes(state.status) ||
+                    !Number.isInteger(state.currentQuestionIndex) ||
+                    state.currentQuestionIndex < 0 ||
+                    state.currentQuestionIndex >= totalQuestions ||
+                    !Number.isInteger(state.totalQuestions) ||
+                    state.totalQuestions !== totalQuestions ||
+                    !Number.isInteger(state.score) ||
+                    state.score < 0 ||
+                    state.score > totalQuestions ||
+                    !Array.isArray(state.questionOrder) ||
+                    state.questionOrder.length !== totalQuestions ||
+                    new Set(state.questionOrder).size !== totalQuestions ||
+                    state.questionOrder.some((id) => !baseQuestions.some((question) => question.id === id)) ||
+                    !Number.isFinite(state.elapsedMs) ||
+                    state.elapsedMs < 0 ||
+                    !Number.isFinite(state.lastUpdated) ||
+                    (state.status === 'cooldown' &&
+                        (!Number.isFinite(state.retryExpiresAt) || state.retryExpiresAt <= Date.now()))
+                ) return null;
+                return state;
+            } catch (_) {
+                return null;
+            }
+        };
+
         const readCooldownUrlState = () => {
+            const quizState = readQuizUrlState();
+            if (quizState?.status === 'cooldown') {
+                return {
+                    version: 1,
+                    expiresAt: quizState.retryExpiresAt,
+                    correct: quizState.score,
+                    total: quizState.totalQuestions,
+                    elapsedMs: quizState.elapsedMs
+                };
+            }
             try {
                 const params = new URLSearchParams(window.location.hash.slice(1));
                 const raw = params.get(`${ACTIVITY_ID}-cooldown`);
@@ -1770,6 +1813,26 @@
                 return state;
             } catch (_) {
                 return null;
+            }
+        };
+
+        const persistQuizUrlState = (quizState) => {
+            try {
+                const url = new URL(window.location.href);
+                const params = new URLSearchParams(url.hash.slice(1));
+                if (quizState.status === 'idle') {
+                    params.delete(`${ACTIVITY_ID}-state`);
+                    params.delete(`${ACTIVITY_ID}-cooldown`);
+                } else {
+                    params.set(`${ACTIVITY_ID}-state`, JSON.stringify({
+                        ...quizState,
+                        version: 1
+                    }));
+                }
+                url.hash = params.toString();
+                window.history.replaceState(window.history.state, '', url);
+            } catch (error) {
+                console.warn(`No se pudo guardar el progreso de ${ACTIVITY_ID} en la URL.`, error);
             }
         };
 
@@ -1795,6 +1858,7 @@
             try {
                 const url = new URL(window.location.href);
                 const params = new URLSearchParams(url.hash.slice(1));
+                params.delete(`${ACTIVITY_ID}-state`);
                 params.delete(`${ACTIVITY_ID}-cooldown`);
                 url.hash = params.toString();
                 window.history.replaceState(window.history.state, '', url);
@@ -2929,7 +2993,6 @@
         let deferFirstQuestionAudio = false;
 
         const persistQuizState = (extra = {}) => {
-            if (!storageAvailable) return;
             const percent = Math.round((score / totalQuestions) * 100);
             const elapsedMs = quizStartTime
                 ? Date.now() - quizStartTime
@@ -2947,7 +3010,8 @@
                 lastUpdated: Date.now()
             };
             const payload = { ...base, ...extra };
-            updateStorageSection('quiz', payload);
+            if (storageAvailable) updateStorageSection('quiz', payload);
+            persistQuizUrlState(payload);
         };
 
         const setStatus = (msg) => {
@@ -3293,6 +3357,13 @@
             let saved = storageSnapshot?.quiz;
             let activeLockExpiresAt = null;
             let result = null;
+            const urlQuizState = readQuizUrlState();
+            if (
+                urlQuizState &&
+                (!saved || saved.status === 'idle' || urlQuizState.lastUpdated >= (saved.lastUpdated || 0))
+            ) {
+                saved = urlQuizState;
+            }
             const urlState = readCooldownUrlState();
             if (urlState && urlState.expiresAt <= Date.now()) {
                 clearCooldownUrlState();
@@ -3427,7 +3498,15 @@
                 return true;
             }
 
-            // Estados: in-progress o answered (continúa mostrando la pregunta actual)
+            if (saved.status === 'answered') {
+                if (currentQuestionIndex >= totalQuestions - 1) {
+                    showResults();
+                    return true;
+                }
+                currentQuestionIndex += 1;
+                persistQuizState({ status: 'in-progress' });
+            }
+
             renderQuestion();
             setStatus(`Pregunta ${Math.min(currentQuestionIndex + 1, totalQuestions)} de ${totalQuestions}.`);
             return true;

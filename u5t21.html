@@ -1750,6 +1750,59 @@
         const PARENT_RESULT_KEY = `${ACTIVITY_ID}LastResult`;
         const PARENT_LOCK_KEY = `${ACTIVITY_ID}QuizLockState`;
 
+        const readCooldownUrlState = () => {
+            try {
+                const params = new URLSearchParams(window.location.hash.slice(1));
+                const raw = params.get(`${ACTIVITY_ID}-cooldown`);
+                if (!raw) return null;
+                const state = JSON.parse(raw);
+                if (
+                    state?.version !== 1 ||
+                    !Number.isFinite(state.expiresAt) ||
+                    !Number.isInteger(state.correct) ||
+                    !Number.isInteger(state.total) ||
+                    state.correct < 0 ||
+                    state.total !== totalQuestions ||
+                    state.correct > state.total ||
+                    !Number.isFinite(state.elapsedMs) ||
+                    state.elapsedMs < 0
+                ) return null;
+                return state;
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const persistCooldownUrlState = ({ expiresAt, correct, total, elapsedMs }) => {
+            try {
+                const url = new URL(window.location.href);
+                const params = new URLSearchParams(url.hash.slice(1));
+                params.set(`${ACTIVITY_ID}-cooldown`, JSON.stringify({
+                    version: 1,
+                    expiresAt,
+                    correct,
+                    total,
+                    elapsedMs: Math.max(0, Math.round(elapsedMs))
+                }));
+                url.hash = params.toString();
+                window.history.replaceState(window.history.state, '', url);
+            } catch (error) {
+                console.warn(`No se pudo guardar el respaldo del bloqueo de ${ACTIVITY_ID} en la URL.`, error);
+            }
+        };
+
+        const clearCooldownUrlState = () => {
+            try {
+                const url = new URL(window.location.href);
+                const params = new URLSearchParams(url.hash.slice(1));
+                params.delete(`${ACTIVITY_ID}-cooldown`);
+                url.hash = params.toString();
+                window.history.replaceState(window.history.state, '', url);
+            } catch (error) {
+                console.warn(`No se pudo limpiar el respaldo del bloqueo de ${ACTIVITY_ID} en la URL.`, error);
+            }
+        };
+
         const persistParentLock = (expiresAt) => {
             try {
                 if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
@@ -1774,7 +1827,7 @@
                     percent: Number.isFinite(detail.percent) ? Math.max(0, Math.min(100, Math.round(detail.percent))) : null,
                     correct: Number.isFinite(detail.correct) ? detail.correct : null,
                     total: Number.isFinite(detail.total) ? detail.total : null,
-                    timestamp: Date.now()
+                    timestamp: Number.isFinite(detail.timestamp) ? detail.timestamp : Date.now()
                 };
                 savedResult = JSON.stringify(payload);
                 localStorage.setItem(PARENT_RESULT_KEY, savedResult);
@@ -3077,6 +3130,7 @@
             randomizeQuestions();
             persistQuizState({ status: 'idle', retryRemainingMs: null, retryExpiresAt: null });
             clearParentLock();
+            clearCooldownUrlState();
             // Restaurar la sección de texto (lección) si estaba oculta
             try {
                 const textPage = document.querySelector('.text-page');
@@ -3207,13 +3261,21 @@
             const elapsedMs = quizStartTime ? Date.now() - quizStartTime : 0;
             const percent = Math.round((score / totalQuestions) * 100);
             const resultState = computeResultState(score, totalQuestions);
-            const retryExpiresAt = Date.now() + retryDelayMs;
+            const completedAt = Date.now();
+            const retryExpiresAt = completedAt + retryDelayMs;
             persistParentResult(resultState, {
                 sendToSheet: true,
                 percent,
                 correct: score,
                 total: totalQuestions,
+                timestamp: completedAt,
                 expiresAt: retryExpiresAt
+            });
+            persistCooldownUrlState({
+                expiresAt: retryExpiresAt,
+                correct: score,
+                total: totalQuestions,
+                elapsedMs
             });
             renderResultsUI({
                 scoreVal: score,
@@ -3231,6 +3293,10 @@
             let saved = storageSnapshot?.quiz;
             let activeLockExpiresAt = null;
             let result = null;
+            const urlState = readCooldownUrlState();
+            if (urlState && urlState.expiresAt <= Date.now()) {
+                clearCooldownUrlState();
+            }
             try {
                 const lock = JSON.parse(localStorage.getItem(PARENT_LOCK_KEY) || 'null');
                 if (Number.isFinite(lock?.expiresAt) && lock.expiresAt > Date.now()) {
@@ -3245,20 +3311,45 @@
                 console.warn(`No se pudo restaurar el resultado de ${ACTIVITY_ID}.`, error);
             }
 
-            if (
-                !activeLockExpiresAt &&
+            const resultIsValid =
                 Number.isFinite(result?.timestamp) &&
                 Number.isInteger(result?.correct) &&
                 Number.isInteger(result?.total) &&
                 result.correct >= 0 &&
                 result.total > 0 &&
-                result.correct <= result.total
-            ) {
-                const resultLockExpiresAt = result.timestamp + retryDelayMs;
-                if (resultLockExpiresAt > Date.now()) {
-                    activeLockExpiresAt = resultLockExpiresAt;
-                    persistParentLock(resultLockExpiresAt);
-                }
+                result.correct <= result.total;
+            const resultLockExpiresAt = resultIsValid
+                ? result.timestamp + retryDelayMs
+                : 0;
+            const urlLockExpiresAt = urlState && urlState.expiresAt > Date.now()
+                ? urlState.expiresAt
+                : 0;
+
+            activeLockExpiresAt = Math.max(
+                activeLockExpiresAt || 0,
+                resultLockExpiresAt > Date.now() ? resultLockExpiresAt : 0,
+                urlLockExpiresAt
+            ) || null;
+
+            if (urlLockExpiresAt && (!resultIsValid || urlLockExpiresAt >= resultLockExpiresAt)) {
+                result = {
+                    state: computeResultState(urlState.correct, urlState.total),
+                    percent: Math.round((urlState.correct / urlState.total) * 100),
+                    correct: urlState.correct,
+                    total: urlState.total,
+                    timestamp: urlState.expiresAt - retryDelayMs
+                };
+                persistParentResult(result.state, {
+                    percent: result.percent,
+                    correct: result.correct,
+                    total: result.total,
+                    timestamp: result.timestamp,
+                    expiresAt: urlState.expiresAt
+                });
+            }
+
+            if (activeLockExpiresAt) {
+                persistParentLock(activeLockExpiresAt);
             }
 
             if (activeLockExpiresAt) {

@@ -1874,7 +1874,9 @@
                     return;
                 }
                 localStorage.setItem(PARENT_LOCK_KEY, JSON.stringify({ status: 'active', expiresAt: Math.trunc(expiresAt) }));
-            } catch (_) { }
+            } catch (error) {
+                console.warn(`No se pudo guardar el bloqueo de ${ACTIVITY_ID} en el almacenamiento local.`, error);
+            }
         };
 
         const clearParentLock = () => {
@@ -1895,7 +1897,9 @@
                 };
                 savedResult = JSON.stringify(payload);
                 localStorage.setItem(PARENT_RESULT_KEY, savedResult);
-            } catch (_) { }
+            } catch (error) {
+                console.warn(`No se pudo guardar el resultado de ${ACTIVITY_ID} en el almacenamiento local.`, error);
+            }
             if (Number.isFinite(detail.expiresAt)) {
                 persistParentLock(detail.expiresAt);
             }
@@ -3431,15 +3435,24 @@
                 currentQuestionIndex = totalQuestions - 1;
                 const elapsedMs = Number.isFinite(saved?.elapsedMs) ? saved.elapsedMs : 0;
                 if (elapsedMs > 0) quizStartTime = Date.now() - elapsedMs;
-                persistQuizState({
+                const percent = Number.isFinite(result?.percent)
+                    ? result.percent
+                    : Math.round((score / totalQuestions) * 100);
+                saved = {
+                    ...saved,
                     status: 'cooldown',
                     currentQuestionIndex,
-                    percent: Math.round((score / totalQuestions) * 100),
+                    currentQuestionNumber: totalQuestions,
+                    totalQuestions,
+                    score,
+                    percent,
+                    elapsedMs,
                     retryRemainingMs: Math.max(0, activeLockExpiresAt - Date.now()),
-                    retryExpiresAt: activeLockExpiresAt,
-                    elapsedMs
+                    retryExpiresAt: activeLockExpiresAt
+                };
+                persistQuizState({
+                    ...saved
                 });
-                saved = storageSnapshot?.quiz;
             }
 
             if (!saved || !saved.status || saved.status === 'idle') return false;

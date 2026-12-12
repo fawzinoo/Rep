@@ -191,7 +191,8 @@
 
         .student-name-pill,
         .sheet-sync-button,
-        .dialog-reset-button {
+        .dialog-reset-button,
+        .student-account-button {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -212,7 +213,8 @@
         }
 
         .sheet-sync-button,
-        .dialog-reset-button {
+        .dialog-reset-button,
+        .student-account-button {
             width: 46px;
             padding: 8px;
             cursor: pointer;
@@ -221,15 +223,36 @@
         }
 
         .sheet-sync-button:disabled,
-        .dialog-reset-button:disabled {
+        .dialog-reset-button:disabled,
+        .student-account-button:disabled {
             cursor: wait;
             opacity: 0.65;
         }
 
         .sheet-sync-button:focus-visible,
-        .dialog-reset-button:focus-visible {
+        .dialog-reset-button:focus-visible,
+        .student-account-button:focus-visible {
             outline: 3px solid rgba(49, 95, 194, 0.35);
             outline-offset: 2px;
+        }
+
+        .student-account-button svg {
+            width: 23px;
+            height: 23px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .student-account-icon-exit,
+        .student-account-button[data-logged-in="true"] .student-account-icon-enter {
+            display: none;
+        }
+
+        .student-account-button[data-logged-in="true"] .student-account-icon-exit {
+            display: block;
         }
 
         .sheet-sync-button.is-syncing i,
@@ -728,6 +751,43 @@
             border-color: #7c3aed;
             box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
             background: #ffffff;
+        }
+
+        .gate-code-input-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .gate-code-input-wrap .gate-input {
+            padding-right: 46px;
+        }
+
+        .gate-code-toggle {
+            position: absolute;
+            right: 4px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 38px;
+            height: 38px;
+            padding: 0;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: #64748b;
+            cursor: pointer;
+            font-size: 15px;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .gate-code-toggle:hover {
+            color: #5b21b6;
+        }
+
+        .gate-code-toggle:focus-visible {
+            outline: 2px solid #7c3aed;
+            outline-offset: 1px;
         }
 
         .access-gate .swal2-actions {
@@ -2082,6 +2142,14 @@
         <button id="dialogResetButton" class="dialog-reset-button" type="button" aria-label="Reiniciar los datos de Diálogos de este usuario" title="Reiniciar datos de Diálogos">
             <i class="fas fa-cog" aria-hidden="true"></i>
             <span class="visually-hidden">Reiniciar Diálogos</span>
+        </button>
+        <button id="studentAccountToggle" class="student-account-button" type="button" aria-label="Salir y cambiar de usuario" title="Salir y cambiar de usuario">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14 3h6v18h-6"/>
+                <g class="student-account-icon-enter"><path d="M3 12h11m-4-4 4 4-4 4"/></g>
+                <g class="student-account-icon-exit"><path d="M14 12H3m4-4-4 4 4 4"/></g>
+            </svg>
+            <span class="visually-hidden">Salir y cambiar de usuario</span>
         </button>
         <span id="sheetSyncStatus" class="visually-hidden" aria-live="polite"></span>
     </div>
@@ -5119,7 +5187,22 @@
             firstName = String(firstName).trim().replace(/\s+/g, ' ');
             lastName = String(lastName).trim();
             const initials = Array.from(lastName.replace(/[^\p{L}]/gu, '')).slice(0, 2).join('').toLocaleUpperCase('es');
-            if (!firstName || !initials) {
+            const accountToggle = document.getElementById('studentAccountToggle');
+            let hasAccessCode = false;
+            try {
+                hasAccessCode = Boolean(localStorage.getItem('access_code'));
+            } catch (_) { }
+            const hasIdentity = Boolean(firstName && initials && hasAccessCode);
+            accountToggle?.setAttribute('data-logged-in', String(hasIdentity));
+            accountToggle?.setAttribute(
+                'aria-label',
+                hasIdentity ? 'Salir y cambiar de usuario' : 'Entrar con otro usuario'
+            );
+            accountToggle?.setAttribute(
+                'title',
+                hasIdentity ? 'Salir y cambiar de usuario' : 'Entrar con otro usuario'
+            );
+            if (!hasIdentity) {
                 statusRow.hidden = true;
                 return;
             }
@@ -6826,6 +6909,15 @@
             renderAllBadges();
         });
         window.addEventListener('online', () => reconcileDialogResultsFromSheet({ force: true }));
+        window.addEventListener('studentidentitychange', () => {
+            if (!localStorage.getItem('access_code')) return;
+            renderAllBadges();
+            const firstName = localStorage.getItem('access_first_name') || '';
+            const lastName = localStorage.getItem('access_last_name') || '';
+            if (firstName.trim() && lastName.trim()) {
+                reconcileDialogResultsFromSheet({ force: true });
+            }
+        });
 
         // === FUNCIÓN PARA ABRIR ENLACES EN IFRAME ===
         function abrirEnIframe(url, nombreActividad) {
@@ -6996,8 +7088,11 @@
                 localStorage.setItem(STORAGE_KEYS.displayFirst, displayFirst);
                 localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
                 localStorage.setItem(STORAGE_KEYS.code, code);
-                try { sessionStorage.setItem(SESSION_OK_KEY, 'true'); } catch (_) { }
-                window.dispatchEvent(new Event('studentidentitychange'));
+                try {
+                    sessionStorage.setItem(SESSION_OK_KEY, 'true');
+                    sessionStorage.removeItem('access_allow_account_switch');
+                } catch (_) { }
+                saveIdentityOnce(first, last);
                 sendLoginRecord(displayFirst, displayLast);
             }
 
@@ -7030,6 +7125,38 @@
                 }
             }
 
+            document.getElementById('studentAccountToggle')?.addEventListener('click', () => {
+                if (!isStoredAccessValid()) {
+                    checkAccessAndPrompt();
+                    return;
+                }
+
+                try {
+                    localStorage.removeItem(STORAGE_KEYS.code);
+                    localStorage.removeItem(STUDENT_IDENTITY_KEY);
+                    clearSessionFlag();
+                } catch (error) {
+                    console.error('No se pudo cerrar la sesión del alumno.', error);
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'No se pudo salir',
+                        text: 'Inténtalo de nuevo.'
+                    });
+                    return;
+                }
+                try {
+                    sessionStorage.setItem('access_allow_account_switch', 'true');
+                    ['dialog_users_open', 'dialog_users_restore_after_reload', 'dialog_users_reload_in_progress']
+                        .forEach((key) => sessionStorage.removeItem(key));
+                } catch (error) {
+                    console.warn('No se pudieron limpiar las preferencias temporales de Diálogos.', error);
+                }
+
+                loginRecordSent = false;
+                window.dispatchEvent(new Event('studentidentitychange'));
+                checkAccessAndPrompt();
+            });
+
             function askForName() {
                 if (gatePromptOpen) return;
                 gatePromptOpen = true;
@@ -7056,7 +7183,12 @@
                         </div>
                         <div class="gate-field">
                             <label class="gate-label" for="swal-code">Código</label>
-                            <input id="swal-code" class="gate-input" placeholder="Código de acceso" autocomplete="off" />
+                            <div class="gate-code-input-wrap">
+                                <input id="swal-code" class="gate-input" type="password" placeholder="Código de acceso" autocomplete="off" />
+                                <button id="swal-code-toggle" class="gate-code-toggle" type="button" aria-label="Mostrar código" aria-pressed="false">
+                                    <i class="fas fa-eye" aria-hidden="true"></i>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 `,
@@ -7080,6 +7212,10 @@
                         const storedFirst = normalizeName(localStorage.getItem(STORAGE_KEYS.first) || '');
                         const storedLast = normalizeName(localStorage.getItem(STORAGE_KEYS.last) || '');
                         const storedFull = normalizeName(`${storedFirst} ${storedLast}`.trim());
+                        let allowAccountSwitch = false;
+                        try {
+                            allowAccountSwitch = sessionStorage.getItem('access_allow_account_switch') === 'true';
+                        } catch (_) { }
                         const hasZ = /z/i.test(codeRaw);
 
                         if (!first || !last || !code) {
@@ -7115,8 +7251,7 @@
                             return false;
                         }
 
-                        // Si ya teníamos un nombre guardado, exigir que coincida (salvo que hayamos reseteado con Z)
-                        if (storedFull) {
+                        if (storedFull && !allowAccountSwitch) {
                             if (full !== storedFull) {
                                 Swal.showValidationMessage('Debes usar el mismo nombre y apellido que registraste la primera vez.');
                                 return false;
@@ -7132,11 +7267,29 @@
                         const firstInput = document.getElementById('swal-first-name');
                         const lastInput = document.getElementById('swal-last-name');
                         const codeInput = document.getElementById('swal-code');
-                        const storedFirstRaw = localStorage.getItem(STORAGE_KEYS.first) || '';
-                        const storedLastRaw = localStorage.getItem(STORAGE_KEYS.last) || '';
+                        const codeToggle = document.getElementById('swal-code-toggle');
+                        const storedFirstRaw =
+                            localStorage.getItem(STORAGE_KEYS.displayFirst) ||
+                            localStorage.getItem(STORAGE_KEYS.first) ||
+                            '';
+                        const storedLastRaw =
+                            localStorage.getItem(STORAGE_KEYS.displayLast) ||
+                            localStorage.getItem(STORAGE_KEYS.last) ||
+                            '';
                         if (storedFirstRaw && firstInput) firstInput.value = storedFirstRaw;
                         if (storedLastRaw && lastInput) lastInput.value = storedLastRaw;
                         if (firstInput) firstInput.focus();
+                        codeToggle?.addEventListener('click', () => {
+                            if (!codeInput) return;
+                            const showCode = codeInput.type === 'password';
+                            codeInput.type = showCode ? 'text' : 'password';
+                            codeToggle.setAttribute('aria-label', showCode ? 'Ocultar código' : 'Mostrar código');
+                            codeToggle.setAttribute('aria-pressed', String(showCode));
+                            const icon = codeToggle.querySelector('i');
+                            icon?.classList.toggle('fa-eye', !showCode);
+                            icon?.classList.toggle('fa-eye-slash', showCode);
+                            codeInput.focus();
+                        });
 
                         // Permitir enviar con Enter desde cualquier campo
                         const handleEnter = (e) => {

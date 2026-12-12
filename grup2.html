@@ -5365,7 +5365,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
-        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyWEOHG7kgFRjRufaRQsGgNGp1YHZlb_3f7GLVZRAUL8gsJvbRseS892R0s3UQ46RmEWQ/exec';
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwN7kcfooNtKrZ52S1dhu86eAc5uJHW837S2hM8lVjFK1_NbVlOs0mWDe4nBd2ysGeicg/exec';
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -7409,6 +7409,7 @@
             const SERVER_SESSION_KEY = 'dialog_server_session';
             const SESSION_REVOKED_KEY = 'dialog_session_revoked';
             const LOGIN_SHEETS_URL = window.STUDENT_ACCESS_ENDPOINT;
+            const isIPhone = /iPhone/i.test(navigator.userAgent);
 
             let gatePromptOpen = false;
             let loginRecordSent = false;
@@ -7417,6 +7418,12 @@
             let lastPresenceSentAt = 0;
 
             function getStudentPresenceStatus() {
+                if (isIPhone) {
+                    return navigator.onLine !== false &&
+                        document.visibilityState === 'visible'
+                        ? 'Sí'
+                        : 'No';
+                }
                 return navigator.onLine !== false &&
                     document.visibilityState === 'visible' &&
                     document.hasFocus()
@@ -7475,10 +7482,19 @@
 
             document.addEventListener('visibilitychange', () => sendStudentPresence());
             window.addEventListener('focus', () => sendStudentPresence());
-            window.addEventListener('blur', () => sendStudentPresence());
+            window.addEventListener('blur', () => sendStudentPresence({
+                presenceOverride: isIPhone ? 'No' : ''
+            }));
             window.addEventListener('online', () => sendStudentPresence());
             window.addEventListener('pagehide', () => sendStudentPresence({ presenceOverride: 'No' }));
             window.addEventListener('pageshow', () => sendStudentPresence());
+            if (isIPhone) {
+                window.setInterval(() => {
+                    if (getStudentPresenceStatus() === 'Sí') {
+                        void sendStudentPresence();
+                    }
+                }, 30000);
+            }
 
             function sendLoginRecord(first, last, { accessCode = '', force = false } = {}) {
                 if (loginRecordSent && !force) {
@@ -7492,7 +7508,9 @@
                     keepalive: true,
                     headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
                     body: JSON.stringify({
-                        eventType: 'login',
+                        eventType: isIPhone && force && sessionToken
+                            ? 'validateSession'
+                            : 'login',
                         firstName: first,
                         lastName: last,
                         sessionToken,

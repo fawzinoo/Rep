@@ -5149,6 +5149,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbw4q9enWUpuE-tDCdC2a-CzowRzfSOxl1vnqMiUSd_kTBItFU0E3t9C0xV1Ypv2wuZYbQ/exec';
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -5188,11 +5189,13 @@
             lastName = String(lastName).trim();
             const initials = Array.from(lastName.replace(/[^\p{L}]/gu, '')).slice(0, 2).join('').toLocaleUpperCase('es');
             const accountToggle = document.getElementById('studentAccountToggle');
-            let hasAccessCode = false;
+            let hasServerSession = false;
             try {
-                hasAccessCode = Boolean(localStorage.getItem('access_code'));
+                hasServerSession = Boolean(sessionStorage.getItem('dialog_server_session')) &&
+                    sessionStorage.getItem('access_gate_ok') === 'true' &&
+                    sessionStorage.getItem('dialog_session_revoked') !== 'true';
             } catch (_) { }
-            const hasIdentity = Boolean(firstName && initials && hasAccessCode);
+            const hasIdentity = Boolean(firstName && initials && hasServerSession);
             accountToggle?.setAttribute('data-logged-in', String(hasIdentity));
             accountToggle?.setAttribute(
                 'aria-label',
@@ -5216,7 +5219,30 @@
         window.addEventListener('studentidentitychange', updateStudentNamePill);
         updateStudentNamePill();
 
-        async function promptIdentityAndPassword({ title, description, expectedPassword }) {
+        async function validateStudentAccessCode(accessCode, firstName, lastName) {
+            const response = await fetch(window.STUDENT_ACCESS_ENDPOINT, {
+                method: 'POST',
+                mode: 'cors',
+                headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                body: JSON.stringify({
+                    eventType: 'validateAccess',
+                    firstName,
+                    lastName,
+                    accessCode
+                })
+            });
+            if (!response.ok || response.type === 'opaque') {
+                throw new Error(`El servidor respondió con el estado ${response.status || 'desconocido'}.`);
+            }
+            const result = await response.json();
+            if (result?.ok !== true) {
+                const error = new Error(result?.error || 'Contraseña incorrecta.');
+                error.codeInvalid = result?.codeInvalid === true;
+                throw error;
+            }
+        }
+
+        async function promptIdentityAndPassword({ title, description }) {
             const storedIdentity = readStoredIdentity();
             const { value, isConfirmed } = await Swal.fire({
                 title: title || 'Acceso restringido',
@@ -5247,17 +5273,14 @@
                         if (pw) pw.focus();
                     } catch (_) { }
                 },
-                preConfirm: () => {
+                preConfirm: async () => {
                     const firstName = document.getElementById('swal-first-name').value;
                     const lastName = document.getElementById('swal-last-name').value;
                     const password = document.getElementById('swal-password').value;
 
                     const normalizedFirst = normalizeInput(firstName);
                     const normalizedLast = normalizeInput(lastName);
-                    const normalizedPassword = normalizeInput(password);
-                    const normalizedExpected = normalizeInput(expectedPassword);
-
-                    if (!normalizedFirst || !normalizedLast || !normalizedPassword) {
+                    if (!normalizedFirst || !normalizedLast || !password.trim()) {
                         Swal.showValidationMessage('Completa nombre, apellido y contraseña.');
                         return false;
                     }
@@ -5269,8 +5292,14 @@
                         }
                     }
 
-                    if (normalizedPassword !== normalizedExpected) {
-                        Swal.showValidationMessage('Contraseña incorrecta.');
+                    try {
+                        await validateStudentAccessCode(password, firstName, lastName);
+                    } catch (error) {
+                        Swal.showValidationMessage(
+                            error.codeInvalid
+                                ? 'Contraseña incorrecta.'
+                                : error.message || 'No se pudo validar la contraseña. Comprueba la conexión.'
+                        );
                         return false;
                     }
 
@@ -5296,8 +5325,7 @@
             const redirectUrl = element.getAttribute('data-url');
             const allowed = await promptIdentityAndPassword({
                 title: 'Reservado para A2.1',
-                description: 'Escribe tu nombre, apellido y la contraseña que te dio el profesor (no importan las mayúsculas).',
-                expectedPassword: ACCESS_PASSWORD
+                description: 'Escribe tu nombre, apellido y la contraseña que te dio el profesor (no importan las mayúsculas).'
             });
 
             if (!allowed) {
@@ -5321,8 +5349,7 @@
             const redirectUrl = element.getAttribute('data-url');
             const allowed = await promptIdentityAndPassword({
                 title: 'Reservado para A2.1',
-                description: 'Usa el mismo nombre y apellido que registraste y la contraseña vigente.',
-                expectedPassword: ACCESS_PASSWORD
+                description: 'Usa el mismo nombre y apellido que registraste y la contraseña vigente.'
             });
 
             if (!allowed) {
@@ -5552,8 +5579,7 @@
 
             const allowed = await promptIdentityAndPassword({
                 title: 'Contenido Privado',
-                description: `<i class="fas fa-lock" style="color:#ffd700;"></i> <strong>${cardTitle}</strong><br><small style="color: #666;">Este contenido requiere autorización</small>`,
-                expectedPassword: ACCESS_PASSWORD
+                description: `<i class="fas fa-lock" style="color:#ffd700;"></i> <strong>${cardTitle}</strong><br><small style="color: #666;">Este contenido requiere autorización</small>`
             });
 
             if (!allowed) {
@@ -6084,12 +6110,16 @@
                 return 0;
             }
         };
-        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyGA6Pbxk9pSoNq3oYsCsptT__wfpg--t405m8QzEJyROEF2t_XKtOTrkDfIoWyEz-EXQ/exec';
+        const SHEETS_WEB_APP_URL = window.STUDENT_ACCESS_ENDPOINT;
         const hasDialogUserStorage = () =>
             typeof window.dialogUserStorage?.clearCurrentUserData === 'function';
         const readCurrentDialogIdentity = () => {
             try {
-                if (!localStorage.getItem('access_code')?.trim()) return null;
+                if (
+                    sessionStorage.getItem('access_gate_ok') !== 'true' ||
+                    !sessionStorage.getItem('dialog_server_session') ||
+                    sessionStorage.getItem('dialog_session_revoked') === 'true'
+                ) return null;
                 const identity = readStoredIdentity();
                 const firstName = (
                     localStorage.getItem('access_first_name') ||
@@ -7019,7 +7049,11 @@
         });
         window.addEventListener('online', () => reconcileDialogResultsFromSheet({ force: true }));
         window.addEventListener('studentidentitychange', () => {
-            if (!localStorage.getItem('access_code')) return;
+            if (
+                sessionStorage.getItem('access_gate_ok') !== 'true' ||
+                !sessionStorage.getItem('dialog_server_session') ||
+                sessionStorage.getItem('dialog_session_revoked') === 'true'
+            ) return;
             renderAllBadges();
             const firstName = localStorage.getItem('access_first_name') || '';
             const lastName = localStorage.getItem('access_last_name') || '';
@@ -7141,13 +7175,8 @@
         (function enforceAccessGate() {
             // Lista opcional de usuarios permitidos; si está vacía, se aceptan todos los nombres.
             const ALLOWED_USERS = [];
-            const DEFAULT_REQUIRED_CODE = (typeof ACCESS_PASSWORD === 'string' ? ACCESS_PASSWORD : '002213');
-
             const normalizeName = (name) => (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
             const normalizeCode = (code) => (code || '').trim().toUpperCase();
-            const CURRENT_REQUIRED_CODE = normalizeCode(DEFAULT_REQUIRED_CODE);
-
-            const getRequiredCode = () => CURRENT_REQUIRED_CODE;
 
             const STORAGE_KEYS = {
                 first: 'access_first_name',
@@ -7159,12 +7188,12 @@
             const SESSION_OK_KEY = 'access_gate_ok';
             const SERVER_SESSION_KEY = 'dialog_server_session';
             const SESSION_REVOKED_KEY = 'dialog_session_revoked';
-            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyGA6Pbxk9pSoNq3oYsCsptT__wfpg--t405m8QzEJyROEF2t_XKtOTrkDfIoWyEz-EXQ/exec';
+            const LOGIN_SHEETS_URL = window.STUDENT_ACCESS_ENDPOINT;
 
             let gatePromptOpen = false;
             let loginRecordSent = false;
 
-            function sendLoginRecord(first, last, force = false) {
+            function sendLoginRecord(first, last, { accessCode = '', force = false } = {}) {
                 if (loginRecordSent && !force) {
                     return Promise.resolve(sessionStorage.getItem(SERVER_SESSION_KEY));
                 }
@@ -7180,6 +7209,7 @@
                         firstName: first,
                         lastName: last,
                         sessionToken,
+                        accessCode,
                         completedAt: new Date().toISOString()
                     })
                 }).then((response) => {
@@ -7194,10 +7224,13 @@
                         throw error;
                     }
                     if (result?.ok !== true || typeof result.sessionToken !== 'string') {
-                        throw new Error(result?.error || 'Sheets no confirmó el inicio de sesión.');
+                        const error = new Error(result?.error || 'Sheets no confirmó el inicio de sesión.');
+                        error.codeInvalid = result?.codeInvalid === true;
+                        throw error;
                     }
                     sessionStorage.setItem(SERVER_SESSION_KEY, result.sessionToken);
                     sessionStorage.removeItem(SESSION_REVOKED_KEY);
+                    window.dispatchEvent(new Event('studentidentitychange'));
                     return result.sessionToken;
                 }).catch((error) => {
                     loginRecordSent = false;
@@ -7214,6 +7247,7 @@
                     sessionStorage.setItem(SESSION_REVOKED_KEY, 'true');
                     sessionStorage.removeItem(SERVER_SESSION_KEY);
                     sessionStorage.removeItem(SESSION_OK_KEY);
+                    window.dispatchEvent(new Event('studentidentitychange'));
                 } catch (error) {
                     console.warn('No se pudo marcar la sesión como sustituida.', error);
                 }
@@ -7237,25 +7271,27 @@
             function isStoredAccessValid() {
                 const storedFirst = normalizeName(localStorage.getItem(STORAGE_KEYS.first) || '');
                 const storedLast = normalizeName(localStorage.getItem(STORAGE_KEYS.last) || '');
-                const storedCode = normalizeCode(localStorage.getItem(STORAGE_KEYS.code) || '');
-
-                // Validamos que existan nombres y que el código coincida con el actual requerido
-                return !!storedFirst && !!storedLast && storedCode === getRequiredCode();
+                return !!storedFirst &&
+                    !!storedLast &&
+                    sessionStorage.getItem(SESSION_OK_KEY) === 'true' &&
+                    !!sessionStorage.getItem(SERVER_SESSION_KEY) &&
+                    sessionStorage.getItem(SESSION_REVOKED_KEY) !== 'true';
             }
 
             async function saveAccess(first, last, code, displayFirst = first, displayLast = last) {
+                await sendLoginRecord(displayFirst, displayLast, { accessCode: code });
                 localStorage.setItem(STORAGE_KEYS.first, first);
                 localStorage.setItem(STORAGE_KEYS.last, last);
                 localStorage.setItem(STORAGE_KEYS.displayFirst, displayFirst);
                 localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
-                localStorage.setItem(STORAGE_KEYS.code, code);
+                localStorage.removeItem(STORAGE_KEYS.code);
                 try {
                     sessionStorage.removeItem(SESSION_REVOKED_KEY);
                     sessionStorage.setItem(SESSION_OK_KEY, 'true');
                     sessionStorage.removeItem('access_allow_account_switch');
                 } catch (_) { }
                 saveIdentityOnce(first, last);
-                await sendLoginRecord(displayFirst, displayLast);
+                window.dispatchEvent(new Event('studentidentitychange'));
             }
 
             function clearSessionFlag() {
@@ -7280,6 +7316,7 @@
                     sessionStorage.removeItem(SERVER_SESSION_KEY);
                     sessionStorage.removeItem(SESSION_REVOKED_KEY);
                     sessionStorage.removeItem(SESSION_OK_KEY);
+                    localStorage.removeItem(STORAGE_KEYS.code);
                     loginRecordSent = false;
                 } catch (error) {
                     console.warn('No se pudo limpiar el estado de sesión.', error);
@@ -7296,17 +7333,10 @@
             function checkAccessAndPrompt() {
                 if (gatePromptOpen) return;
 
-                const requiredCode = getRequiredCode();
-                const storedCode = normalizeCode(localStorage.getItem(STORAGE_KEYS.code) || '');
                 const storedFirst = normalizeName(localStorage.getItem(STORAGE_KEYS.first) || '');
                 const storedLast = normalizeName(localStorage.getItem(STORAGE_KEYS.last) || '');
 
-                // Si faltan datos o el código guardado no coincide con el requerido actual
-                if (!storedFirst || !storedLast || storedCode !== requiredCode) {
-                    // Si el código cambió, invalidamos lo guardado (el código anterior)
-                    if (storedCode && storedCode !== requiredCode) {
-                        resetStoredAccess();
-                    }
+                if (!storedFirst || !storedLast || !isStoredAccessValid()) {
                     askForName();
                 }
             }
@@ -7392,7 +7422,6 @@
                         const codeRaw = document.getElementById('swal-code')?.value || '';
                         const code = normalizeCode(codeRaw);
                         const codeWithoutZ = code.replace(/Z/gi, '');
-                        const requiredCode = getRequiredCode();
                         const full = normalizeName(`${first} ${last}`.trim());
 
                         const storedFirst = normalizeName(localStorage.getItem(STORAGE_KEYS.first) || '');
@@ -7411,6 +7440,16 @@
 
                         // Si el admin incluye Z: limpiar todo lo guardado y forzar nuevo ingreso
                         if (hasZ) {
+                            try {
+                                await validateStudentAccessCode(codeWithoutZ, displayFirst, displayLast);
+                            } catch (error) {
+                                Swal.showValidationMessage(
+                                    error.codeInvalid
+                                        ? 'Código incorrecto.'
+                                        : error.message || 'No se pudo validar el código. Comprueba la conexión.'
+                                );
+                                return false;
+                            }
                             resetStoredAccess();
                             localStorage.removeItem(STORAGE_KEYS.first);
                             localStorage.removeItem(STORAGE_KEYS.last);
@@ -7423,17 +7462,7 @@
                             if (li) li.value = '';
                             if (ci) ci.value = '';
 
-                            if (codeWithoutZ !== requiredCode) {
-                                Swal.showValidationMessage('Código incorrecto.');
-                                return false;
-                            }
                             Swal.showValidationMessage('Datos reiniciados. Ingresa de nuevo sin la Z.');
-                            return false;
-                        }
-
-                        // El código debe coincidir
-                        if (codeWithoutZ !== requiredCode) {
-                            Swal.showValidationMessage('Código incorrecto.');
                             return false;
                         }
 
@@ -7445,11 +7474,13 @@
                         }
 
                         try {
-                            await saveAccess(first, last, requiredCode, displayFirst, displayLast);
+                            await saveAccess(first, last, code, displayFirst, displayLast);
                         } catch (error) {
                             Swal.showValidationMessage(
                                 error.sessionExpired
                                     ? 'Esta cuenta se abrió en otro dispositivo. Pulsa «Salir» para iniciar una sesión nueva.'
+                                    : error.codeInvalid
+                                    ? 'Código incorrecto.'
                                     : 'No se pudo iniciar sesión con el servidor. Comprueba la conexión e inténtalo de nuevo.'
                             );
                             return false;
@@ -7573,7 +7604,7 @@
                         sendLoginRecord(
                             displayName(STORAGE_KEYS.displayFirst, STORAGE_KEYS.first),
                             displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last),
-                            true
+                            { force: true }
                         ).catch((error) => {
                             if (!error.sessionExpired) {
                                 console.warn('No se pudo verificar la sesión con el servidor.', error);

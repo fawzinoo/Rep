@@ -5149,7 +5149,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
-        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbw4q9enWUpuE-tDCdC2a-CzowRzfSOxl1vnqMiUSd_kTBItFU0E3t9C0xV1Ypv2wuZYbQ/exec';
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwHVQjou030EJM5dl_l-MNG3aDgjPBs-LHg15u4NHn2mD8hH6uiOBE_DaETSnXiPRCmuA/exec';
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -6541,6 +6541,10 @@
         };
 
         const syncNewDialogResults = () => reconcileDialogResultsFromSheet();
+        window.flushPendingDialogResultsBeforeSessionExit = async () => {
+            await Promise.all(Array.from(dialogResultRequests.values()));
+            return reconcileDialogResultsFromSheet({ force: true });
+        };
 
         const sheetSyncButton = document.getElementById('sheetSyncButton');
         const sheetSyncStatus = document.getElementById('sheetSyncStatus');
@@ -7192,6 +7196,7 @@
 
             let gatePromptOpen = false;
             let loginRecordSent = false;
+            let sessionExpirationPromise = null;
 
             function sendLoginRecord(first, last, { accessCode = '', force = false } = {}) {
                 if (loginRecordSent && !force) {
@@ -7219,7 +7224,7 @@
                     return response.json();
                 }).then((result) => {
                     if (result?.sessionExpired) {
-                        const error = new Error(result.error || 'Esta cuenta se abrió en otro dispositivo.');
+                        const error = new Error(result.error || 'La sesión ya no es válida. Inicia sesión con el código vigente.');
                         error.sessionExpired = true;
                         throw error;
                     }
@@ -7243,29 +7248,82 @@
             }
 
             window.addEventListener('dialogserversessionexpired', () => {
-                try {
-                    sessionStorage.setItem(SESSION_REVOKED_KEY, 'true');
-                    sessionStorage.removeItem(SERVER_SESSION_KEY);
-                    sessionStorage.removeItem(SESSION_OK_KEY);
-                    window.dispatchEvent(new Event('studentidentitychange'));
-                } catch (error) {
-                    console.warn('No se pudo marcar la sesión como sustituida.', error);
-                }
-                loginRecordSent = false;
-                if (window.Swal && typeof Swal.fire === 'function') {
-                    Swal.fire({
-                        icon: 'warning',
-                        title: 'Sesión sustituida',
-                        text: 'Esta cuenta se abrió en otro dispositivo. Para volver a entrar aquí, sal de la cuenta e inicia sesión de nuevo.',
-                        confirmButtonText: 'OK',
-                        allowOutsideClick: false,
-                        allowEscapeKey: false
-                    }).then((result) => {
+                if (sessionExpirationPromise) return;
+                sessionExpirationPromise = (async () => {
+                    let flushResult = null;
+                    const flushPending = window.flushPendingDialogResultsBeforeSessionExit;
+                    if (typeof flushPending === 'function') {
+                        let timeoutId;
+                        if (window.Swal && typeof Swal.fire === 'function') {
+                            Swal.fire({
+                                title: 'Sincronizando resultados pendientes',
+                                text: 'Se enviarán antes de cerrar la sesión.',
+                                allowOutsideClick: false,
+                                allowEscapeKey: false,
+                                showConfirmButton: false,
+                                didOpen: () => Swal.showLoading()
+                            });
+                        }
+                        try {
+                            flushResult = await Promise.race([
+                                flushPending(),
+                                new Promise((resolve) => {
+                                    timeoutId = window.setTimeout(
+                                        () => resolve({ ok: false, timedOut: true }),
+                                        15000
+                                    );
+                                })
+                            ]);
+                        } catch (error) {
+                            console.warn('No se pudieron sincronizar los resultados antes de cerrar la sesión.', error);
+                        } finally {
+                            window.clearTimeout(timeoutId);
+                            if (
+                                window.Swal &&
+                                typeof Swal.isVisible === 'function' &&
+                                Swal.isVisible()
+                            ) {
+                                Swal.close();
+                            }
+                        }
+                    }
+
+                    try {
+                        sessionStorage.setItem(SESSION_REVOKED_KEY, 'true');
+                        sessionStorage.removeItem(SERVER_SESSION_KEY);
+                        sessionStorage.removeItem(SESSION_OK_KEY);
+                        window.dispatchEvent(new Event('studentidentitychange'));
+                    } catch (error) {
+                        console.warn('No se pudo marcar la sesión como sustituida.', error);
+                    }
+                    loginRecordSent = false;
+
+                    if (window.Swal && typeof Swal.fire === 'function') {
+                        const flushSucceeded = flushResult?.ok === true;
+                        const pendingCount = Number(flushResult?.uploadedCount) || 0;
+                        const message = flushSucceeded
+                            ? pendingCount > 0
+                                ? `Se sincronizaron ${pendingCount} resultado${pendingCount === 1 ? '' : 's'} pendiente${pendingCount === 1 ? '' : 's'}. Pulsa OK para iniciar sesión con el código vigente.`
+                                : 'No había resultados pendientes. Pulsa OK para iniciar sesión con el código vigente.'
+                            : 'No se pudieron enviar todos los resultados en el tiempo disponible. Se conservarán en este navegador para intentar sincronizarlos después. Pulsa OK para continuar.';
+                        const result = await Swal.fire({
+                            icon: 'warning',
+                            title: 'Sesión finalizada',
+                            text: message,
+                            confirmButtonText: 'OK',
+                            allowOutsideClick: false,
+                            allowEscapeKey: false
+                        });
                         if (result.isConfirmed) {
+                            gatePromptOpen = false;
                             document.getElementById('studentAccountToggle')?.click();
                         }
-                    });
-                }
+                    }
+                })().catch((error) => {
+                    console.error('No se pudo completar el cierre de sesión.', error);
+                }).finally(() => {
+                    sessionExpirationPromise = null;
+                });
             });
 
             function isStoredAccessValid() {

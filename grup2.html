@@ -6062,11 +6062,43 @@
                 return Promise.resolve(false);
             }
 
+            const resultKey = `${activityId}LastResult`;
+            const lockKey = `${activityId}QuizLockState`;
+            const expiresAt = result.timestamp + 86400000;
+            const localResult = {
+                state: result.state || (
+                    result.correct === result.total
+                        ? 'perfect'
+                        : (result.correct === 0 ? 'none' : (result.total - result.correct > result.correct ? 'weak' : 'strong'))
+                ),
+                title: '',
+                percent: Math.round((result.correct / result.total) * 100),
+                correct: result.correct,
+                total: result.total,
+                timestamp: result.timestamp
+            };
+            try {
+                localStorage.setItem(resultKey, JSON.stringify(localResult));
+                if (expiresAt > Date.now()) {
+                    localStorage.setItem(lockKey, JSON.stringify({
+                        status: 'active',
+                        expiresAt: Math.trunc(expiresAt)
+                    }));
+                } else {
+                    localStorage.removeItem(lockKey);
+                }
+            } catch (error) {
+                console.error(`No se pudo guardar el resultado local de ${activityId}.`, error);
+                return Promise.resolve(false);
+            }
+
             const attempt = getDialogAttemptCount(activityId);
             if (!Number.isInteger(attempt) || attempt < 1) {
                 console.warn(`No se pudo determinar el número de intento de ${activityId}.`);
                 return Promise.resolve(false);
             }
+            activityRenderers[activityId]?.renderBadge();
+            updateDialogPointsSummaries();
 
             const submissionId = JSON.stringify([
                 activityId,
@@ -6343,8 +6375,8 @@
             if (!hasDialogUserStorage()) {
                 await Swal.fire({
                     icon: 'error',
-                    title: 'Falta un archivo necesario',
-                    text: 'Actualiza grup2.html para cargar el módulo de almacenamiento antes de reiniciar o sincronizar resultados.'
+                    title: 'Actualiza la página',
+                    text: 'Recarga e inténtalo de nuevo.'
                 });
                 return;
             }
@@ -6370,17 +6402,17 @@
 
             const confirmation = await Swal.fire({
                 icon: 'warning',
-                title: 'Reiniciar los datos de Diálogos',
-                text: 'Se eliminarán de Sheets todos los resultados de Diálogos de este usuario y sus notas, intentos, bloqueos y progreso local. Esta acción no se puede deshacer.',
+                title: 'Reiniciar Diálogos',
+                text: 'Se borrarán resultados, intentos y bloqueos. No se puede deshacer.',
                 input: 'password',
-                inputLabel: 'Código de limpieza',
-                inputPlaceholder: 'Introduce el código',
+                inputLabel: 'Código',
+                inputPlaceholder: 'Código',
                 inputAttributes: {
                     autocomplete: 'off',
                     autocapitalize: 'off'
                 },
                 showCancelButton: true,
-                confirmButtonText: 'Borrar y empezar de cero',
+                confirmButtonText: 'Borrar',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#b42318',
                 preConfirm: (resetCode) => {
@@ -6432,16 +6464,21 @@
                 await Swal.fire({
                     icon: 'success',
                     title: 'Datos reiniciados',
-                    text: `Se eliminaron ${Number(result.deletedRecords) || 0} resultados de Diálogos. Puedes empezar desde cero.`
+                    text: `Se borraron ${Number(result.deletedRecords) || 0} resultados.`
                 });
             } catch (error) {
                 console.error('No se pudieron reiniciar los datos de Diálogos.', error);
+                const invalidCode = error.message === 'El código de limpieza no es correcto.';
                 await Swal.fire({
                     icon: 'error',
-                    title: sheetResetCompleted ? 'Sheets se limpió; falta el almacenamiento local' : 'No se pudo completar el reinicio',
+                    title: invalidCode
+                        ? 'Código incorrecto'
+                        : (sheetResetCompleted ? 'Falta limpiar el navegador' : 'No se pudo reiniciar'),
                     text: sheetResetCompleted
-                        ? `Sheets confirmó el borrado, pero el navegador no pudo limpiar todos los datos locales. ${error.message || ''}`.trim()
-                        : error.message || 'Comprueba la conexión y vuelve a intentarlo.'
+                        ? 'Sheets se limpió, pero no todos los datos del navegador.'
+                        : (invalidCode
+                            ? 'Revisa el código e inténtalo otra vez.'
+                            : error.message || 'Comprueba la conexión y vuelve a intentarlo.')
                 });
             } finally {
                 dialogResetButton.disabled = false;

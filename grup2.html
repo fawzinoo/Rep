@@ -4,7 +4,87 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="dialog-storage-scope.js"></script>
+    <script>
+        (() => {
+            const userMarker = '::dialog-user:';
+            const anonymousSuffix = '::dialog-anonymous';
+            const dialogDataKeyPattern =
+                /^(?:u\d+t\d+(?:LastResult|QuizLockState|DialogAttemptState)|texto(?:\d+|_u\d+t\d+))$/i;
+            const storagePrototype = Storage.prototype;
+            const patchedMarker = '__dialogUserStorageScopeInstalled';
+
+            if (storagePrototype[patchedMarker]) return;
+
+            const originalGetItem = storagePrototype.getItem;
+            const originalSetItem = storagePrototype.setItem;
+            const originalRemoveItem = storagePrototype.removeItem;
+            const originalKey = storagePrototype.key;
+
+            const normalizeName = (value) => String(value || '')
+                .trim()
+                .toLocaleLowerCase('es')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/\s+/g, ' ');
+
+            const getUserSuffix = () => {
+                try {
+                    const firstName = normalizeName(originalGetItem.call(window.localStorage, 'access_first_name'));
+                    const lastName = normalizeName(originalGetItem.call(window.localStorage, 'access_last_name'));
+                    if (!firstName || !lastName) return anonymousSuffix;
+                    return `${userMarker}${encodeURIComponent(firstName)}:${encodeURIComponent(lastName)}`;
+                } catch (_) {
+                    return anonymousSuffix;
+                }
+            };
+
+            const getScopedKey = (storage, key) => {
+                const keyString = String(key);
+                if (storage !== window.localStorage || !dialogDataKeyPattern.test(keyString)) {
+                    return keyString;
+                }
+                if (keyString.includes(userMarker) || keyString.endsWith(anonymousSuffix)) {
+                    return keyString;
+                }
+                return `${keyString}${getUserSuffix()}`;
+            };
+
+            storagePrototype.getItem = function (key) {
+                return originalGetItem.call(this, getScopedKey(this, key));
+            };
+            storagePrototype.setItem = function (key, value) {
+                return originalSetItem.call(this, getScopedKey(this, key), value);
+            };
+            storagePrototype.removeItem = function (key) {
+                return originalRemoveItem.call(this, getScopedKey(this, key));
+            };
+
+            Object.defineProperty(storagePrototype, patchedMarker, { value: true });
+
+            window.dialogUserStorage = Object.freeze({
+                isActivityKey(key, activityId, suffix) {
+                    const baseKey = `${activityId}${suffix}`;
+                    return key === baseKey ||
+                        key.startsWith(`${baseKey}${userMarker}`) ||
+                        key === `${baseKey}${anonymousSuffix}`;
+                },
+                clearCurrentUserData() {
+                    const storage = window.localStorage;
+                    const suffix = getUserSuffix();
+                    let removed = 0;
+                    for (let index = storage.length - 1; index >= 0; index -= 1) {
+                        const key = originalKey.call(storage, index);
+                        if (!key || !key.endsWith(suffix)) continue;
+                        const baseKey = key.slice(0, -suffix.length);
+                        if (!dialogDataKeyPattern.test(baseKey)) continue;
+                        originalRemoveItem.call(storage, key);
+                        removed += 1;
+                    }
+                    return removed;
+                }
+            });
+        })();
+    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"
         integrity="sha512-9usAa10IRO0HhonpyAIVpjrylPvoDwiPUiKdWk5t3PyolY1cOd4DSE0Ga+ri4AuTroPR5aQvXU9xC6qOPnzFeg=="
         crossorigin="anonymous" referrerpolicy="no-referrer" />
@@ -5922,10 +6002,17 @@
             }
         };
         const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykV9EZQrby9frGbZU5OXGe7jQ2w8NjNoNsvOynuwlv1_yZW6QHWlNuEw0u4E2gKW7F1A/exec';
+        const hasDialogUserStorage = () =>
+            typeof window.dialogUserStorage?.clearCurrentUserData === 'function';
         const dialogResultRequests = new Map();
         const dialogResultsSent = new Set();
 
         const sendDialogResultToSheet = (activityId, rawResult, { force = false } = {}) => {
+            if (!hasDialogUserStorage()) {
+                console.error('No se sincronizarán resultados de Diálogos: falta dialog-storage-scope.js.');
+                return Promise.resolve(false);
+            }
+
             let result;
             try {
                 result = JSON.parse(rawResult);
@@ -6036,6 +6123,10 @@
         let dialogResultsReconciliationPromise = null;
         let lastDialogResultsReconciliationAt = 0;
         const reconcileDialogResultsFromSheet = ({ force = false } = {}) => {
+            if (!hasDialogUserStorage()) {
+                console.error('No se reconciliarán resultados de Diálogos: falta dialog-storage-scope.js.');
+                return Promise.resolve(false);
+            }
             if (dialogResultsReconciliationPromise) return dialogResultsReconciliationPromise;
             if (!force && Date.now() - lastDialogResultsReconciliationAt < 30000) {
                 return Promise.resolve(true);
@@ -6249,6 +6340,15 @@
 
         const dialogResetButton = document.getElementById('dialogResetButton');
         dialogResetButton?.addEventListener('click', async () => {
+            if (!hasDialogUserStorage()) {
+                await Swal.fire({
+                    icon: 'error',
+                    title: 'Falta un archivo necesario',
+                    text: 'Actualiza grup2.html para cargar el módulo de almacenamiento antes de reiniciar o sincronizar resultados.'
+                });
+                return;
+            }
+
             const identity = readStoredIdentity();
             const firstName = (
                 localStorage.getItem('access_first_name') ||
@@ -6320,7 +6420,7 @@
                 }
                 sheetResetCompleted = true;
 
-                dialogUserStorage.clearCurrentUserData();
+                window.dialogUserStorage.clearCurrentUserData();
                 dialogConfigs.forEach(({ id }) => {
                     activityRenderers[id]?.renderBadge();
                 });

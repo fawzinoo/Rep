@@ -4370,6 +4370,40 @@
         const PARENT_SESSION_KEY = `${PARENT_ID}_session_v1`;
         const PARENT_SESSION_META_KEY = `${PARENT_SESSION_KEY}_meta`;
         const PARENT_SESSION_TTL_MS = 1000 * 60 * 60 * 2; // 2 horas
+        const PERSISTENT_AUTH_KEYS = new Set([
+            'access_gate_ok',
+            'dialog_server_session',
+            'dialog_session_revoked'
+        ]);
+        const readAuthState = (key) => {
+            if (!PERSISTENT_AUTH_KEYS.has(key)) return null;
+            try {
+                const persistentValue = localStorage.getItem(key);
+                if (persistentValue !== null) return persistentValue;
+                const legacyValue = sessionStorage.getItem(key);
+                if (legacyValue !== null) {
+                    localStorage.setItem(key, legacyValue);
+                    sessionStorage.removeItem(key);
+                }
+                return legacyValue;
+            } catch (_) {
+                try { return sessionStorage.getItem(key); } catch (_) { return null; }
+            }
+        };
+        const writeAuthState = (key, value) => {
+            if (!PERSISTENT_AUTH_KEYS.has(key)) return;
+            try {
+                localStorage.setItem(key, value);
+                sessionStorage.removeItem(key);
+            } catch (_) {
+                try { sessionStorage.setItem(key, value); } catch (_) { }
+            }
+        };
+        const removeAuthState = (key) => {
+            if (!PERSISTENT_AUTH_KEYS.has(key)) return;
+            try { localStorage.removeItem(key); } catch (_) { }
+            try { sessionStorage.removeItem(key); } catch (_) { }
+        };
 
         // Chequeo ligero para disparar la validación de acceso si está disponible
         const triggerAccessCheck = () => {
@@ -5373,9 +5407,9 @@
             const accountToggle = document.getElementById('studentAccountToggle');
             let hasServerSession = false;
             try {
-                hasServerSession = Boolean(sessionStorage.getItem('dialog_server_session')) &&
-                    sessionStorage.getItem('access_gate_ok') === 'true' &&
-                    sessionStorage.getItem('dialog_session_revoked') !== 'true';
+                hasServerSession = Boolean(readAuthState('dialog_server_session')) &&
+                    readAuthState('access_gate_ok') === 'true' &&
+                    readAuthState('dialog_session_revoked') !== 'true';
             } catch (_) { }
             const hasIdentity = Boolean(firstName && initials && hasServerSession);
             accountToggle?.setAttribute('data-logged-in', String(hasIdentity));
@@ -6298,9 +6332,9 @@
         const readCurrentDialogIdentity = () => {
             try {
                 if (
-                    sessionStorage.getItem('access_gate_ok') !== 'true' ||
-                    !sessionStorage.getItem('dialog_server_session') ||
-                    sessionStorage.getItem('dialog_session_revoked') === 'true'
+                    readAuthState('access_gate_ok') !== 'true' ||
+                    !readAuthState('dialog_server_session') ||
+                    readAuthState('dialog_session_revoked') === 'true'
                 ) return null;
                 const identity = readStoredIdentity();
                 const firstName = (
@@ -6372,8 +6406,8 @@
                 return Promise.resolve(false);
             }
             const { firstName, lastName } = identity;
-            const sessionToken = sessionStorage.getItem('dialog_server_session') || '';
-            if (!sessionToken || sessionStorage.getItem('dialog_session_revoked') === 'true') {
+            const sessionToken = readAuthState('dialog_server_session') || '';
+            if (!sessionToken || readAuthState('dialog_session_revoked') === 'true') {
                 console.warn(`No se envió el resultado de ${activityId}: la sesión del servidor no está activa.`);
                 return Promise.resolve(false);
             }
@@ -6566,8 +6600,8 @@
             }
             const identity = readCurrentDialogIdentity();
             if (!identity) return Promise.resolve(false);
-            const sessionToken = sessionStorage.getItem('dialog_server_session') || '';
-            if (!sessionToken || sessionStorage.getItem('dialog_session_revoked') === 'true') {
+            const sessionToken = readAuthState('dialog_server_session') || '';
+            if (!sessionToken || readAuthState('dialog_session_revoked') === 'true') {
                 return Promise.resolve(false);
             }
             const inFlightRequest = dialogResultsReconciliationRequests.get(identity.key);
@@ -6839,7 +6873,7 @@
                         eventType: 'resetDialogResults',
                         firstName,
                         lastName,
-                        sessionToken: sessionStorage.getItem('dialog_server_session') || '',
+                        sessionToken: readAuthState('dialog_server_session') || '',
                         resetCode: confirmation.value
                     })
                 });
@@ -7236,9 +7270,9 @@
         window.addEventListener('online', () => reconcileDialogResultsFromSheet({ force: true }));
         window.addEventListener('studentidentitychange', () => {
             if (
-                sessionStorage.getItem('access_gate_ok') !== 'true' ||
-                !sessionStorage.getItem('dialog_server_session') ||
-                sessionStorage.getItem('dialog_session_revoked') === 'true'
+                readAuthState('access_gate_ok') !== 'true' ||
+                !readAuthState('dialog_server_session') ||
+                readAuthState('dialog_session_revoked') === 'true'
             ) return;
             renderAllBadges();
             const firstName = localStorage.getItem('access_first_name') || '';
@@ -7395,7 +7429,7 @@
                     localStorage.getItem(STORAGE_KEYS.first) || '';
                 const last = localStorage.getItem(STORAGE_KEYS.displayLast) ||
                     localStorage.getItem(STORAGE_KEYS.last) || '';
-                const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                const sessionToken = readAuthState(SERVER_SESSION_KEY) || '';
                 if (!first || !last || !sessionToken) return Promise.resolve(false);
 
                 const presence = presenceOverride || getStudentPresenceStatus();
@@ -7448,10 +7482,10 @@
 
             function sendLoginRecord(first, last, { accessCode = '', force = false } = {}) {
                 if (loginRecordSent && !force) {
-                    return Promise.resolve(sessionStorage.getItem(SERVER_SESSION_KEY));
+                    return Promise.resolve(readAuthState(SERVER_SESSION_KEY));
                 }
                 loginRecordSent = true;
-                const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                const sessionToken = readAuthState(SERVER_SESSION_KEY) || '';
                 return fetch(LOGIN_SHEETS_URL, {
                     method: 'POST',
                     mode: 'cors',
@@ -7482,8 +7516,8 @@
                         error.codeInvalid = result?.codeInvalid === true;
                         throw error;
                     }
-                    sessionStorage.setItem(SERVER_SESSION_KEY, result.sessionToken);
-                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
+                    writeAuthState(SERVER_SESSION_KEY, result.sessionToken);
+                    removeAuthState(SESSION_REVOKED_KEY);
                     window.dispatchEvent(new Event('studentidentitychange'));
                     return result.sessionToken;
                 }).catch((error) => {
@@ -7538,9 +7572,9 @@
                     }
 
                     try {
-                        sessionStorage.setItem(SESSION_REVOKED_KEY, 'true');
-                        sessionStorage.removeItem(SERVER_SESSION_KEY);
-                        sessionStorage.removeItem(SESSION_OK_KEY);
+                        writeAuthState(SESSION_REVOKED_KEY, 'true');
+                        removeAuthState(SERVER_SESSION_KEY);
+                        removeAuthState(SESSION_OK_KEY);
                         window.dispatchEvent(new Event('studentidentitychange'));
                     } catch (error) {
                         console.warn('No se pudo marcar la sesión como sustituida.', error);
@@ -7580,9 +7614,9 @@
                 const storedLast = normalizeName(localStorage.getItem(STORAGE_KEYS.last) || '');
                 return !!storedFirst &&
                     !!storedLast &&
-                    sessionStorage.getItem(SESSION_OK_KEY) === 'true' &&
-                    !!sessionStorage.getItem(SERVER_SESSION_KEY) &&
-                    sessionStorage.getItem(SESSION_REVOKED_KEY) !== 'true';
+                    readAuthState(SESSION_OK_KEY) === 'true' &&
+                    !!readAuthState(SERVER_SESSION_KEY) &&
+                    readAuthState(SESSION_REVOKED_KEY) !== 'true';
             }
 
             async function saveAccess(first, last, code, displayFirst = first, displayLast = last) {
@@ -7593,8 +7627,8 @@
                 localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
                 localStorage.removeItem(STORAGE_KEYS.code);
                 try {
-                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
-                    sessionStorage.setItem(SESSION_OK_KEY, 'true');
+                    removeAuthState(SESSION_REVOKED_KEY);
+                    writeAuthState(SESSION_OK_KEY, 'true');
                     sessionStorage.removeItem('access_allow_account_switch');
                 } catch (_) { }
                 saveIdentityOnce(first, last);
@@ -7603,7 +7637,7 @@
 
             function clearSessionFlag() {
                 try {
-                    const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                    const sessionToken = readAuthState(SERVER_SESSION_KEY) || '';
                     const firstName = localStorage.getItem(STORAGE_KEYS.first) || '';
                     const lastName = localStorage.getItem(STORAGE_KEYS.last) || '';
                     if (sessionToken && firstName && lastName) {
@@ -7620,9 +7654,9 @@
                             })
                         }).catch((error) => console.warn('No se pudo cerrar la sesión en Sheets.', error));
                     }
-                    sessionStorage.removeItem(SERVER_SESSION_KEY);
-                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
-                    sessionStorage.removeItem(SESSION_OK_KEY);
+                    removeAuthState(SERVER_SESSION_KEY);
+                    removeAuthState(SESSION_REVOKED_KEY);
+                    removeAuthState(SESSION_OK_KEY);
                     localStorage.removeItem(STORAGE_KEYS.code);
                     loginRecordSent = false;
                 } catch (error) {
@@ -7882,7 +7916,7 @@
 
                 if (!hasValidAccess) {
                     askForName();
-                } else if (sessionStorage.getItem(SESSION_REVOKED_KEY) === 'true') {
+                } else if (readAuthState(SESSION_REVOKED_KEY) === 'true') {
                     window.dispatchEvent(new Event('dialogserversessionexpired'));
                 } else {
                     const displayName = (displayKey, nameKey) => {
@@ -7906,8 +7940,8 @@
                         }
                     });
                     window.setInterval(() => {
-                        const token = sessionStorage.getItem(SERVER_SESSION_KEY);
-                        if (!token || sessionStorage.getItem(SESSION_REVOKED_KEY) === 'true') return;
+                        const token = readAuthState(SERVER_SESSION_KEY);
+                        if (!token || readAuthState(SESSION_REVOKED_KEY) === 'true') return;
                         sendLoginRecord(
                             displayName(STORAGE_KEYS.displayFirst, STORAGE_KEYS.first),
                             displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last),
@@ -7969,7 +8003,7 @@
                             localStorage.getItem('access_first_name') || '',
                         lastName: localStorage.getItem('access_display_last_name') ||
                             localStorage.getItem('access_last_name') || '',
-                        sessionToken: sessionStorage.getItem('dialog_server_session') || ''
+                        sessionToken: readAuthState('dialog_server_session') || ''
                     };
                 } catch (error) {
                     console.warn('No se pudo leer la sesión para consultar la presencia.', error);

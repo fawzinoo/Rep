@@ -4931,6 +4931,9 @@
                 button.addEventListener('click', function () {
                     playClick();
                     triggerAccessCheck();
+                    if (button.classList.contains('dialogos')) {
+                        reconcileDialogResultsFromSheet({ force: true });
+                    }
                     const unitContent = button.closest('.unit-content');
                     if (!unitContent) {
                         return;
@@ -5906,7 +5909,7 @@
                 return 0;
             }
         };
-        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwvyIMKdOzCbF2ka0upCOgWUpypz3Z8HAONL8rJPCm3lmCq5oHHXrWxyHkicvajW0nd3w/exec';
+        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxlwl7Riv-hCEZWroFVWiXHcHOTUMRF9hXrOXSSpmWaUurZT1qJOtSzEdQOju9vUZvf2Q/exec';
         const dialogResultRequests = new Map();
         const dialogResultsSent = new Set();
 
@@ -6018,12 +6021,173 @@
 
         window.sendDialogResultToSheet = sendDialogResultToSheet;
 
-        const syncNewDialogResults = () => {
-            dialogConfigs.forEach(({ id }) => {
-                const rawResult = localStorage.getItem(`${id}LastResult`);
-                if (rawResult) sendDialogResultToSheet(id, rawResult);
+        let dialogResultsReconciliationPromise = null;
+        let lastDialogResultsReconciliationAt = 0;
+        const reconcileDialogResultsFromSheet = ({ force = false } = {}) => {
+            if (dialogResultsReconciliationPromise) return dialogResultsReconciliationPromise;
+            if (!force && Date.now() - lastDialogResultsReconciliationAt < 30000) {
+                return Promise.resolve(true);
+            }
+
+            dialogResultsReconciliationPromise = (async () => {
+                let firstName = '';
+                let lastName = '';
+                try {
+                    const identity = readStoredIdentity();
+                    firstName = (
+                        localStorage.getItem('access_first_name') ||
+                        (typeof identity?.firstName === 'string' ? identity.firstName : '')
+                    ).trim();
+                    lastName = (
+                        localStorage.getItem('access_last_name') ||
+                        (typeof identity?.lastName === 'string' ? identity.lastName : '')
+                    ).trim();
+                } catch (error) {
+                    console.warn('No se pudo leer la identidad para recuperar los resultados de diálogos.', error);
+                    return false;
+                }
+
+                if (!firstName || !lastName) {
+                    console.warn('No se sincronizaron los resultados de diálogos: falta la identidad del alumno.');
+                    return false;
+                }
+
+                const url = new URL(SHEETS_WEB_APP_URL);
+                url.searchParams.set('action', 'getStudentResults');
+                url.searchParams.set('firstName', firstName);
+                url.searchParams.set('lastName', lastName);
+                const controller = new AbortController();
+                const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+                let responseData;
+                try {
+                    const response = await fetch(url.toString(), {
+                        method: 'GET',
+                        mode: 'cors',
+                        cache: 'no-store',
+                        signal: controller.signal
+                    });
+                    if (!response.ok) {
+                        throw new Error(`La hoja respondió con el estado ${response.status}.`);
+                    }
+                    responseData = await response.json();
+                    if (!responseData || responseData.ok !== true || !Array.isArray(responseData.results)) {
+                        throw new Error(responseData?.error || 'La hoja devolvió resultados inválidos.');
+                    }
+                } finally {
+                    window.clearTimeout(timeoutId);
+                }
+
+                const remoteResults = new Map();
+                responseData.results.forEach((remote) => {
+                    if (
+                        !remote ||
+                        !dialogConfigs.some(({ id }) => id === remote.activityId) ||
+                        !Number.isInteger(remote.correct) || remote.correct < 0 ||
+                        !Number.isInteger(remote.total) || remote.total <= 0 ||
+                        remote.correct > remote.total ||
+                        !Number.isInteger(remote.attempt) || remote.attempt < 1 ||
+                        !Number.isFinite(remote.timestamp)
+                    ) return;
+                    remoteResults.set(remote.activityId, remote);
+                });
+
+                const pendingUploads = [];
+                dialogConfigs.forEach(({ id }) => {
+                    const resultKey = `${id}LastResult`;
+                    const lockKey = `${id}QuizLockState`;
+                    const attemptKey = `${id}DialogAttemptState`;
+                    const remote = remoteResults.get(id);
+                    let local = null;
+                    let lock = null;
+                    let attemptState = null;
+                    try {
+                        local = JSON.parse(localStorage.getItem(resultKey) || 'null');
+                        lock = JSON.parse(localStorage.getItem(lockKey) || 'null');
+                        attemptState = JSON.parse(localStorage.getItem(attemptKey) || 'null');
+                    } catch (error) {
+                        console.warn(`No se pudo leer el estado local de ${id}; se intentará recuperar desde Sheets.`, error);
+                    }
+
+                    const localIsValid =
+                        Number.isFinite(local?.timestamp) &&
+                        Number.isInteger(local?.correct) &&
+                        Number.isInteger(local?.total) &&
+                        local.correct >= 0 &&
+                        local.total > 0 &&
+                        local.correct <= local.total;
+                    const localIsNewer = localIsValid && (!remote || local.timestamp > remote.timestamp);
+                    const selected = localIsNewer ? local : (remote || (localIsValid ? local : null));
+                    if (!selected) return;
+
+                    const expiresAt = localIsNewer && Number.isFinite(lock?.expiresAt)
+                        ? lock.expiresAt
+                        : selected.timestamp + 86400000;
+                    const storedCount = Number.isInteger(attemptState?.count)
+                        ? Math.max(0, attemptState.count)
+                        : 0;
+                    const attemptCount = Math.max(
+                        storedCount,
+                        remote ? remote.attempt + (localIsNewer ? 1 : 0) : 1,
+                        localIsNewer && storedCount === 0 ? 1 : 0
+                    );
+                    const attemptId = Number.isFinite(expiresAt) && expiresAt > Date.now()
+                        ? expiresAt
+                        : selected.timestamp;
+
+                    try {
+                        localStorage.setItem(attemptKey, JSON.stringify({
+                            count: attemptCount,
+                            lastAttemptId: attemptId,
+                            lastResultTimestamp: selected.timestamp
+                        }));
+                        if (!localIsNewer && remote) {
+                            localStorage.setItem(resultKey, JSON.stringify({
+                                state: remote.state,
+                                title: '',
+                                percent: remote.percent,
+                                correct: remote.correct,
+                                total: remote.total,
+                                timestamp: remote.timestamp
+                            }));
+                        }
+                        if (expiresAt > Date.now()) {
+                            localStorage.setItem(lockKey, JSON.stringify({
+                                status: 'active',
+                                expiresAt: Math.trunc(expiresAt)
+                            }));
+                        } else {
+                            localStorage.removeItem(lockKey);
+                        }
+                        activityRenderers[id]?.renderBadge();
+                    } catch (error) {
+                        console.error(`No se pudo restaurar localmente el resultado de ${id}.`, error);
+                        return;
+                    }
+
+                    if (localIsNewer || !remote) {
+                        pendingUploads.push([id, JSON.stringify(selected)]);
+                    }
+                });
+
+                updateDialogPointsSummaries();
+                lastDialogResultsReconciliationAt = Date.now();
+                const uploads = await Promise.all(
+                    pendingUploads.map(([id, result]) => sendDialogResultToSheet(id, result))
+                );
+                if (uploads.some((saved) => !saved)) {
+                    console.warn('Algunos resultados locales siguen pendientes de sincronización con Sheets.');
+                }
+                return true;
+            })().catch((error) => {
+                console.error('No se pudieron reconciliar los resultados de diálogos con Sheets.', error);
+                return false;
+            }).finally(() => {
+                dialogResultsReconciliationPromise = null;
             });
+            return dialogResultsReconciliationPromise;
         };
+
+        const syncNewDialogResults = () => reconcileDialogResultsFromSheet();
 
         const sheetSyncButton = document.getElementById('sheetSyncButton');
         const sheetSyncStatus = document.getElementById('sheetSyncStatus');
@@ -6398,7 +6562,7 @@
             });
             const completedDialog = dialogConfigs.find(({ id }) => event.key === `${id}LastResult`);
             if (completedDialog && event.newValue) {
-                sendDialogResultToSheet(completedDialog.id, event.newValue);
+                reconcileDialogResultsFromSheet({ force: true });
             }
             updateDialogPointsSummaries();
         });
@@ -6410,7 +6574,7 @@
             if (event.persisted) dialogResultRequests.clear();
             renderAllBadges();
         });
-        window.addEventListener('online', syncNewDialogResults);
+        window.addEventListener('online', () => reconcileDialogResultsFromSheet({ force: true }));
 
         // === FUNCIÓN PARA ABRIR ENLACES EN IFRAME ===
         function abrirEnIframe(url, nombreActividad) {
@@ -6541,7 +6705,7 @@
                 code: 'access_code'
             };
             const SESSION_OK_KEY = 'access_gate_ok';
-            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbwvyIMKdOzCbF2ka0upCOgWUpypz3Z8HAONL8rJPCm3lmCq5oHHXrWxyHkicvajW0nd3w/exec';
+            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbxlwl7Riv-hCEZWroFVWiXHcHOTUMRF9hXrOXSSpmWaUurZT1qJOtSzEdQOju9vUZvf2Q/exec';
 
             let gatePromptOpen = false;
             let loginRecordSent = false;

@@ -192,7 +192,8 @@
         .student-name-pill,
         .sheet-sync-button,
         .dialog-reset-button,
-        .student-account-button {
+        .student-account-button,
+        .student-presence-button {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -222,6 +223,16 @@
             -webkit-tap-highlight-color: transparent;
         }
 
+        .student-presence-button {
+            width: auto;
+            min-width: 62px;
+            gap: 6px;
+            padding: 8px 10px;
+            cursor: pointer;
+            font: inherit;
+            -webkit-tap-highlight-color: transparent;
+        }
+
         .sheet-sync-button:disabled,
         .dialog-reset-button:disabled,
         .student-account-button:disabled {
@@ -231,9 +242,80 @@
 
         .sheet-sync-button:focus-visible,
         .dialog-reset-button:focus-visible,
-        .student-account-button:focus-visible {
+        .student-account-button:focus-visible,
+        .student-presence-button:focus-visible {
             outline: 3px solid rgba(49, 95, 194, 0.35);
             outline-offset: 2px;
+        }
+
+        .student-presence-button svg {
+            width: 22px;
+            height: 22px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.9;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .student-presence-count {
+            min-width: 1ch;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .student-presence-roster {
+            max-height: min(60vh, 480px);
+            overflow-y: auto;
+            padding: 2px 4px;
+            text-align: left;
+        }
+
+        .student-presence-group + .student-presence-group {
+            margin-top: 16px;
+        }
+
+        .student-presence-group-title {
+            margin: 0 0 6px;
+            color: #173b73;
+            font-size: 0.95rem;
+            font-weight: 700;
+        }
+
+        .student-presence-user {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-height: 38px;
+            padding: 6px 4px;
+            border-bottom: 1px solid #e8edf5;
+            color: #243247;
+        }
+
+        .student-presence-dot {
+            flex: 0 0 10px;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+
+        .student-presence-dot.is-viewing {
+            background: #198754;
+        }
+
+        .student-presence-dot.is-away {
+            background: #dc3545;
+        }
+
+        .student-presence-updated,
+        .student-presence-empty,
+        .student-presence-error {
+            margin: 8px 4px;
+            color: #64748b;
+            font-size: 0.85rem;
+        }
+
+        .student-presence-error {
+            color: #b42318;
         }
 
         .student-account-button svg {
@@ -2130,6 +2212,14 @@
         Español A1
     </header>
     <div id="studentStatusRow" class="student-status-row" hidden>
+        <button id="studentPresenceButton" class="student-presence-button" type="button"
+            aria-label="Ver quién está viendo la pestaña" title="Personas viendo la pestaña">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/>
+                <circle cx="12" cy="12" r="2.7"/>
+            </svg>
+            <span id="studentPresenceCount" class="student-presence-count" aria-live="polite">0</span>
+        </button>
         <div id="studentNamePill" class="student-name-pill" role="status">
             <i class="fas fa-user" aria-hidden="true"></i>
             <span id="studentNameText"></span>
@@ -5149,7 +5239,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
-        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwLtDF-uD24jjsoBhXgCBA0crokPRpCJq7YkvcNWYKpbXAycOn3xBCAuATow1XvIPifxQ/exec';
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbyWEOHG7kgFRjRufaRQsGgNGp1YHZlb_3f7GLVZRAUL8gsJvbRseS892R0s3UQ46RmEWQ/exec';
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -7764,6 +7854,183 @@
                     } catch (_) { }
                     location.reload();
                 }, 120000); // 120000 ms = 2 minutos
+            });
+        })();
+    </script>
+    <script>
+        (function setupStudentPresenceRoster() {
+            const button = document.getElementById('studentPresenceButton');
+            const count = document.getElementById('studentPresenceCount');
+            if (!button || !count) return;
+
+            let roster = null;
+            let modalContent = null;
+            let modalOpen = false;
+            let requestInFlight = false;
+            let modalRefreshTimer = null;
+            let lastUpdatedAt = 0;
+            let lastError = '';
+
+            const readSessionIdentity = () => {
+                try {
+                    return {
+                        firstName: localStorage.getItem('access_display_first_name') ||
+                            localStorage.getItem('access_first_name') || '',
+                        lastName: localStorage.getItem('access_display_last_name') ||
+                            localStorage.getItem('access_last_name') || '',
+                        sessionToken: sessionStorage.getItem('dialog_server_session') || ''
+                    };
+                } catch (error) {
+                    console.warn('No se pudo leer la sesión para consultar la presencia.', error);
+                    return null;
+                }
+            };
+
+            const renderRoster = () => {
+                const viewing = (roster || []).filter((user) => user.presence === 'Sí');
+                const away = (roster || []).filter((user) => user.presence === 'No');
+                count.textContent = String(viewing.length);
+                button.setAttribute(
+                    'aria-label',
+                    `${viewing.length} personas viendo la pestaña. Ver lista de presencia`
+                );
+
+                if (!modalContent) return;
+                const { updated, groups, error } = modalContent;
+                updated.textContent = lastUpdatedAt
+                    ? `Actualizado: ${new Date(lastUpdatedAt).toLocaleTimeString('es')}`
+                    : 'Consultando el estado de conexión…';
+                error.textContent = lastError;
+                groups.replaceChildren();
+                if (!roster) {
+                    const loading = document.createElement('p');
+                    loading.className = 'student-presence-empty';
+                    loading.textContent = 'Cargando la lista de personas…';
+                    groups.appendChild(loading);
+                    return;
+                }
+
+                [
+                    { title: `Viendo esta pestaña (${viewing.length})`, users: viewing, status: 'Sí' },
+                    { title: `En otra pestaña, aplicación o sin conexión (${away.length})`, users: away, status: 'No' }
+                ].forEach(({ title, users, status }) => {
+                    const group = document.createElement('section');
+                    group.className = 'student-presence-group';
+                    const heading = document.createElement('h3');
+                    heading.className = 'student-presence-group-title';
+                    heading.textContent = title;
+                    group.appendChild(heading);
+
+                    if (!users.length) {
+                        const empty = document.createElement('p');
+                        empty.className = 'student-presence-empty';
+                        empty.textContent = 'Nadie en este estado.';
+                        group.appendChild(empty);
+                    } else {
+                        users.forEach((user) => {
+                            const row = document.createElement('div');
+                            row.className = 'student-presence-user';
+                            const dot = document.createElement('span');
+                            dot.className = `student-presence-dot ${status === 'Sí' ? 'is-viewing' : 'is-away'}`;
+                            dot.setAttribute('aria-label', status === 'Sí' ? 'Viendo la pestaña' : 'No está viendo la pestaña');
+                            const name = document.createElement('span');
+                            name.textContent = `${user.firstName} ${user.surnameInitials}`.trim();
+                            row.append(dot, name);
+                            group.appendChild(row);
+                        });
+                    }
+                    groups.appendChild(group);
+                });
+            };
+
+            const refreshRoster = async () => {
+                if (requestInFlight || document.visibilityState === 'hidden') return;
+                const identity = readSessionIdentity();
+                if (!identity?.firstName || !identity.lastName || !identity.sessionToken) return;
+
+                requestInFlight = true;
+                lastError = '';
+                const params = new URLSearchParams({
+                    action: 'getStudentPresence',
+                    firstName: identity.firstName,
+                    lastName: identity.lastName,
+                    sessionToken: identity.sessionToken
+                });
+                const controller = new AbortController();
+                const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+                try {
+                    const response = await fetch(
+                        `${window.STUDENT_ACCESS_ENDPOINT}?${params.toString()}`,
+                        { method: 'GET', mode: 'cors', cache: 'no-store', signal: controller.signal }
+                    );
+                    if (!response.ok) throw new Error(`El servidor respondió con el estado ${response.status}.`);
+                    const result = await response.json();
+                    if (result?.sessionExpired) {
+                        window.dispatchEvent(new Event('dialogserversessionexpired'));
+                        return;
+                    }
+                    if (result?.ok !== true || !Array.isArray(result.users)) {
+                        throw new Error(result?.error || 'La hoja devolvió una lista de presencia inválida.');
+                    }
+                    roster = result.users;
+                    lastUpdatedAt = Date.now();
+                } catch (error) {
+                    lastError = error.name === 'AbortError'
+                        ? 'La consulta de presencia tardó demasiado.'
+                        : error.message;
+                    console.warn('No se pudo actualizar la lista de presencia.', error);
+                } finally {
+                    window.clearTimeout(timeoutId);
+                    requestInFlight = false;
+                    renderRoster();
+                }
+            };
+
+            button.addEventListener('click', () => {
+                if (!window.Swal || typeof Swal.fire !== 'function') {
+                    window.alert('No se pudo abrir la lista de presencia.');
+                    return;
+                }
+
+                const content = document.createElement('div');
+                content.className = 'student-presence-roster';
+                const updated = document.createElement('p');
+                updated.className = 'student-presence-updated';
+                updated.setAttribute('aria-live', 'polite');
+                const error = document.createElement('p');
+                error.className = 'student-presence-error';
+                error.setAttribute('role', 'status');
+                const groups = document.createElement('div');
+                content.append(updated, error, groups);
+                modalContent = { updated, error, groups };
+                modalOpen = true;
+                renderRoster();
+
+                Swal.fire({
+                    title: 'Personas viendo la pestaña',
+                    html: content,
+                    width: 440,
+                    confirmButtonText: 'Cerrar',
+                    didOpen: () => {
+                        void refreshRoster();
+                        modalRefreshTimer = window.setInterval(() => void refreshRoster(), 5000);
+                    },
+                    willClose: () => {
+                        window.clearInterval(modalRefreshTimer);
+                        modalRefreshTimer = null;
+                        modalOpen = false;
+                        modalContent = null;
+                    }
+                });
+                void refreshRoster();
+            });
+
+            window.setInterval(() => {
+                if (!modalOpen) void refreshRoster();
+            }, 15000);
+            window.addEventListener('studentidentitychange', () => void refreshRoster());
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') void refreshRoster();
             });
         })();
     </script>

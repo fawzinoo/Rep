@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="dialog-storage-scope.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"
         integrity="sha512-9usAa10IRO0HhonpyAIVpjrylPvoDwiPUiKdWk5t3PyolY1cOd4DSE0Ga+ri4AuTroPR5aQvXU9xC6qOPnzFeg=="
         crossorigin="anonymous" referrerpolicy="no-referrer" />
@@ -109,7 +110,8 @@
         }
 
         .student-name-pill,
-        .sheet-sync-button {
+        .sheet-sync-button,
+        .dialog-reset-button {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -129,7 +131,8 @@
             display: none;
         }
 
-        .sheet-sync-button {
+        .sheet-sync-button,
+        .dialog-reset-button {
             width: 46px;
             padding: 8px;
             cursor: pointer;
@@ -137,17 +140,20 @@
             -webkit-tap-highlight-color: transparent;
         }
 
-        .sheet-sync-button:disabled {
+        .sheet-sync-button:disabled,
+        .dialog-reset-button:disabled {
             cursor: wait;
             opacity: 0.65;
         }
 
-        .sheet-sync-button:focus-visible {
+        .sheet-sync-button:focus-visible,
+        .dialog-reset-button:focus-visible {
             outline: 3px solid rgba(49, 95, 194, 0.35);
             outline-offset: 2px;
         }
 
-        .sheet-sync-button.is-syncing i {
+        .sheet-sync-button.is-syncing i,
+        .dialog-reset-button.is-resetting i {
             animation: globalSpin 0.9s linear infinite;
         }
 
@@ -1992,6 +1998,10 @@
         <button id="sheetSyncButton" class="sheet-sync-button" type="button" aria-label="Sincronizar resultados pendientes con Google Sheets">
             <i class="fas fa-sync-alt" aria-hidden="true"></i>
             <span class="visually-hidden">Sincronizar</span>
+        </button>
+        <button id="dialogResetButton" class="dialog-reset-button" type="button" aria-label="Reiniciar los datos de Diálogos de este usuario" title="Reiniciar datos de Diálogos">
+            <i class="fas fa-cog" aria-hidden="true"></i>
+            <span class="visually-hidden">Reiniciar Diálogos</span>
         </button>
         <span id="sheetSyncStatus" class="visually-hidden" aria-live="polite"></span>
     </div>
@@ -5624,7 +5634,9 @@
                 Object.keys(localStorage).forEach(key => {
                     // Limpiar resultados antiguos (LastResult)
                     if (key.includes('LastResult')) {
-                        const isDialogResult = dialogConfigs.some(({ id }) => key === `${id}LastResult`);
+                        const isDialogResult = dialogConfigs.some(({ id }) =>
+                            dialogUserStorage.isActivityKey(key, id, 'LastResult')
+                        );
                         if (isDialogResult) return;
 
                         try {
@@ -5909,7 +5921,7 @@
                 return 0;
             }
         };
-        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxlwl7Riv-hCEZWroFVWiXHcHOTUMRF9hXrOXSSpmWaUurZT1qJOtSzEdQOju9vUZvf2Q/exec';
+        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykV9EZQrby9frGbZU5OXGe7jQ2w8NjNoNsvOynuwlv1_yZW6QHWlNuEw0u4E2gKW7F1A/exec';
         const dialogResultRequests = new Map();
         const dialogResultsSent = new Set();
 
@@ -6233,6 +6245,108 @@
                 text: modalMessage,
                 confirmButtonText: 'Cerrar'
             });
+        });
+
+        const dialogResetButton = document.getElementById('dialogResetButton');
+        dialogResetButton?.addEventListener('click', async () => {
+            const identity = readStoredIdentity();
+            const firstName = (
+                localStorage.getItem('access_first_name') ||
+                (typeof identity?.firstName === 'string' ? identity.firstName : '')
+            ).trim();
+            const lastName = (
+                localStorage.getItem('access_last_name') ||
+                (typeof identity?.lastName === 'string' ? identity.lastName : '')
+            ).trim();
+
+            if (!firstName || !lastName) {
+                await Swal.fire({
+                    icon: 'error',
+                    title: 'No se encontró el usuario',
+                    text: 'Inicia sesión antes de reiniciar los datos de Diálogos.'
+                });
+                return;
+            }
+
+            const confirmation = await Swal.fire({
+                icon: 'warning',
+                title: 'Reiniciar los datos de Diálogos',
+                text: 'Se eliminarán de Sheets todos los resultados de Diálogos de este usuario y sus notas, intentos, bloqueos y progreso local. Esta acción no se puede deshacer.',
+                input: 'password',
+                inputLabel: 'Código de limpieza',
+                inputPlaceholder: 'Introduce el código',
+                inputAttributes: {
+                    autocomplete: 'off',
+                    autocapitalize: 'off'
+                },
+                showCancelButton: true,
+                confirmButtonText: 'Borrar y empezar de cero',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#b42318',
+                preConfirm: (resetCode) => {
+                    if (!String(resetCode || '').trim()) {
+                        Swal.showValidationMessage('Introduce el código de limpieza.');
+                        return false;
+                    }
+                    return String(resetCode).trim();
+                }
+            });
+
+            if (!confirmation.isConfirmed || !confirmation.value) return;
+
+            dialogResetButton.disabled = true;
+            dialogResetButton.classList.add('is-resetting');
+            let sheetResetCompleted = false;
+            try {
+                await Promise.all([...dialogResultRequests.values()]);
+                const response = await fetch(SHEETS_WEB_APP_URL, {
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: JSON.stringify({
+                        eventType: 'resetDialogResults',
+                        firstName,
+                        lastName,
+                        resetCode: confirmation.value
+                    })
+                });
+                if (!response.ok || response.type === 'opaque') {
+                    throw new Error(`Sheets respondió con el estado ${response.status || 'desconocido'}.`);
+                }
+
+                const result = await response.json();
+                if (result?.ok !== true) {
+                    throw new Error(result?.error || 'No se pudieron borrar los datos de Diálogos.');
+                }
+                sheetResetCompleted = true;
+
+                dialogUserStorage.clearCurrentUserData();
+                dialogConfigs.forEach(({ id }) => {
+                    activityRenderers[id]?.renderBadge();
+                });
+                dialogResultRequests.clear();
+                dialogResultsSent.clear();
+                lastDialogResultsReconciliationAt = 0;
+                updateDialogPointsSummaries();
+
+                await Swal.fire({
+                    icon: 'success',
+                    title: 'Datos reiniciados',
+                    text: `Se eliminaron ${Number(result.deletedRecords) || 0} resultados de Diálogos. Puedes empezar desde cero.`
+                });
+            } catch (error) {
+                console.error('No se pudieron reiniciar los datos de Diálogos.', error);
+                await Swal.fire({
+                    icon: 'error',
+                    title: sheetResetCompleted ? 'Sheets se limpió; falta el almacenamiento local' : 'No se pudo completar el reinicio',
+                    text: sheetResetCompleted
+                        ? `Sheets confirmó el borrado, pero el navegador no pudo limpiar todos los datos locales. ${error.message || ''}`.trim()
+                        : error.message || 'Comprueba la conexión y vuelve a intentarlo.'
+                });
+            } finally {
+                dialogResetButton.disabled = false;
+                dialogResetButton.classList.remove('is-resetting');
+            }
         });
 
         const activityConfigs = [...videoConfigs, ...dialogConfigs];
@@ -6705,7 +6819,7 @@
                 code: 'access_code'
             };
             const SESSION_OK_KEY = 'access_gate_ok';
-            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbxlwl7Riv-hCEZWroFVWiXHcHOTUMRF9hXrOXSSpmWaUurZT1qJOtSzEdQOju9vUZvf2Q/exec';
+            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbykV9EZQrby9frGbZU5OXGe7jQ2w8NjNoNsvOynuwlv1_yZW6QHWlNuEw0u4E2gKW7F1A/exec';
 
             let gatePromptOpen = false;
             let loginRecordSent = false;

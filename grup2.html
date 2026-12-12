@@ -6084,7 +6084,7 @@
                 return 0;
             }
         };
-        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbwZo6k8NL4MR8BgySd5Zgj5yRnK_bWMEUeiIoBN5qoPVABi2yup8W5wz-cYz17n0Q_2gA/exec';
+        const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyGA6Pbxk9pSoNq3oYsCsptT__wfpg--t405m8QzEJyROEF2t_XKtOTrkDfIoWyEz-EXQ/exec';
         const hasDialogUserStorage = () =>
             typeof window.dialogUserStorage?.clearCurrentUserData === 'function';
         const readCurrentDialogIdentity = () => {
@@ -6160,6 +6160,11 @@
                 return Promise.resolve(false);
             }
             const { firstName, lastName } = identity;
+            const sessionToken = sessionStorage.getItem('dialog_server_session') || '';
+            if (!sessionToken || sessionStorage.getItem('dialog_session_revoked') === 'true') {
+                console.warn(`No se envió el resultado de ${activityId}: la sesión del servidor no está activa.`);
+                return Promise.resolve(false);
+            }
 
             if (!firstName || !lastName || !unitNumber || !topic || Number.isNaN(completedAt.getTime())) {
                 console.warn(`No se envió el resultado de ${activityId}: falta la identidad o la información del tema.`);
@@ -6214,8 +6219,10 @@
             if (!force && dialogResultsSent.has(requestKey)) return Promise.resolve(true);
 
             const payload = {
+                eventType: 'result',
                 firstName,
                 lastName,
+                sessionToken,
                 unit: `Unidad ${unitNumber}`,
                 topic,
                 activityId,
@@ -6239,6 +6246,11 @@
                 }
                 return response.json();
             }).then((responseData) => {
+                if (responseData?.sessionExpired) {
+                    const error = new Error(responseData.error || 'Esta cuenta se abrió en otro dispositivo.');
+                    error.sessionExpired = true;
+                    throw error;
+                }
                 if (responseData?.ok !== true) {
                     throw new Error(responseData?.error || 'Sheets no confirmó el registro.');
                 }
@@ -6318,6 +6330,9 @@
                 );
                 return true;
             }).catch((error) => {
+                if (error.sessionExpired) {
+                    window.dispatchEvent(new Event('dialogserversessionexpired'));
+                }
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);
                 return false;
             }).finally(() => {
@@ -6339,6 +6354,10 @@
             }
             const identity = readCurrentDialogIdentity();
             if (!identity) return Promise.resolve(false);
+            const sessionToken = sessionStorage.getItem('dialog_server_session') || '';
+            if (!sessionToken || sessionStorage.getItem('dialog_session_revoked') === 'true') {
+                return Promise.resolve(false);
+            }
             const inFlightRequest = dialogResultsReconciliationRequests.get(identity.key);
             if (inFlightRequest) return inFlightRequest;
             const lastReconciliationAt = lastDialogResultsReconciliationAt.get(identity.key) || 0;
@@ -6351,17 +6370,20 @@
                 (dialogResultsReconciliationVersions.get(identity.key) || 0) === reconciliationVersion;
 
             const request = (async () => {
-                const url = new URL(SHEETS_WEB_APP_URL);
-                url.searchParams.set('action', 'getStudentResults');
-                url.searchParams.set('firstName', identity.firstName);
-                url.searchParams.set('lastName', identity.lastName);
                 const controller = new AbortController();
                 const timeoutId = window.setTimeout(() => controller.abort(), 15000);
                 let responseData;
                 try {
-                    const response = await fetch(url.toString(), {
-                        method: 'GET',
+                    const response = await fetch(SHEETS_WEB_APP_URL, {
+                        method: 'POST',
                         mode: 'cors',
+                        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                        body: JSON.stringify({
+                            eventType: 'getStudentResults',
+                            firstName: identity.firstName,
+                            lastName: identity.lastName,
+                            sessionToken
+                        }),
                         cache: 'no-store',
                         signal: controller.signal
                     });
@@ -6369,6 +6391,9 @@
                         throw new Error(`La hoja respondió con el estado ${response.status}.`);
                     }
                     responseData = await response.json();
+                    if (responseData?.sessionExpired) {
+                        window.dispatchEvent(new Event('dialogserversessionexpired'));
+                    }
                     if (!responseData || responseData.ok !== true || !Array.isArray(responseData.results)) {
                         throw new Error(responseData?.error || 'La hoja devolvió resultados inválidos.');
                     }
@@ -6598,6 +6623,7 @@
                         eventType: 'resetDialogResults',
                         firstName,
                         lastName,
+                        sessionToken: sessionStorage.getItem('dialog_server_session') || '',
                         resetCode: confirmation.value
                     })
                 });
@@ -7131,30 +7157,75 @@
                 code: 'access_code'
             };
             const SESSION_OK_KEY = 'access_gate_ok';
-            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbwZo6k8NL4MR8BgySd5Zgj5yRnK_bWMEUeiIoBN5qoPVABi2yup8W5wz-cYz17n0Q_2gA/exec';
+            const SERVER_SESSION_KEY = 'dialog_server_session';
+            const SESSION_REVOKED_KEY = 'dialog_session_revoked';
+            const LOGIN_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyGA6Pbxk9pSoNq3oYsCsptT__wfpg--t405m8QzEJyROEF2t_XKtOTrkDfIoWyEz-EXQ/exec';
 
             let gatePromptOpen = false;
             let loginRecordSent = false;
 
-            function sendLoginRecord(first, last) {
-                if (loginRecordSent) return;
+            function sendLoginRecord(first, last, force = false) {
+                if (loginRecordSent && !force) {
+                    return Promise.resolve(sessionStorage.getItem(SERVER_SESSION_KEY));
+                }
                 loginRecordSent = true;
-                fetch(LOGIN_SHEETS_URL, {
+                const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                return fetch(LOGIN_SHEETS_URL, {
                     method: 'POST',
-                    mode: 'no-cors',
+                    mode: 'cors',
                     keepalive: true,
                     headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
                     body: JSON.stringify({
                         eventType: 'login',
                         firstName: first,
                         lastName: last,
+                        sessionToken,
                         completedAt: new Date().toISOString()
                     })
+                }).then((response) => {
+                    if (!response.ok || response.type === 'opaque') {
+                        throw new Error(`Sheets respondió con el estado ${response.status || 'desconocido'}.`);
+                    }
+                    return response.json();
+                }).then((result) => {
+                    if (result?.sessionExpired) {
+                        const error = new Error(result.error || 'Esta cuenta se abrió en otro dispositivo.');
+                        error.sessionExpired = true;
+                        throw error;
+                    }
+                    if (result?.ok !== true || typeof result.sessionToken !== 'string') {
+                        throw new Error(result?.error || 'Sheets no confirmó el inicio de sesión.');
+                    }
+                    sessionStorage.setItem(SERVER_SESSION_KEY, result.sessionToken);
+                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
+                    return result.sessionToken;
                 }).catch((error) => {
                     loginRecordSent = false;
                     console.error('No se pudo enviar el inicio de sesión a Sheets.', error);
+                    if (error.sessionExpired) {
+                        window.dispatchEvent(new Event('dialogserversessionexpired'));
+                    }
+                    throw error;
                 });
             }
+
+            window.addEventListener('dialogserversessionexpired', () => {
+                try {
+                    sessionStorage.setItem(SESSION_REVOKED_KEY, 'true');
+                    sessionStorage.removeItem(SERVER_SESSION_KEY);
+                    sessionStorage.removeItem(SESSION_OK_KEY);
+                } catch (error) {
+                    console.warn('No se pudo marcar la sesión como sustituida.', error);
+                }
+                loginRecordSent = false;
+                if (window.Swal && typeof Swal.fire === 'function') {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Sesión sustituida',
+                        text: 'Esta cuenta se abrió en otro dispositivo. Pulsa «Salir» para iniciar una sesión nueva.'
+                    });
+                }
+            });
 
             function isStoredAccessValid() {
                 const storedFirst = normalizeName(localStorage.getItem(STORAGE_KEYS.first) || '');
@@ -7165,22 +7236,47 @@
                 return !!storedFirst && !!storedLast && storedCode === getRequiredCode();
             }
 
-            function saveAccess(first, last, code, displayFirst = first, displayLast = last) {
+            async function saveAccess(first, last, code, displayFirst = first, displayLast = last) {
                 localStorage.setItem(STORAGE_KEYS.first, first);
                 localStorage.setItem(STORAGE_KEYS.last, last);
                 localStorage.setItem(STORAGE_KEYS.displayFirst, displayFirst);
                 localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
                 localStorage.setItem(STORAGE_KEYS.code, code);
                 try {
+                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
                     sessionStorage.setItem(SESSION_OK_KEY, 'true');
                     sessionStorage.removeItem('access_allow_account_switch');
                 } catch (_) { }
                 saveIdentityOnce(first, last);
-                sendLoginRecord(displayFirst, displayLast);
+                await sendLoginRecord(displayFirst, displayLast);
             }
 
             function clearSessionFlag() {
-                try { sessionStorage.removeItem(SESSION_OK_KEY); } catch (_) { }
+                try {
+                    const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                    const firstName = localStorage.getItem(STORAGE_KEYS.first) || '';
+                    const lastName = localStorage.getItem(STORAGE_KEYS.last) || '';
+                    if (sessionToken && firstName && lastName) {
+                        fetch(LOGIN_SHEETS_URL, {
+                            method: 'POST',
+                            mode: 'cors',
+                            keepalive: true,
+                            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                            body: JSON.stringify({
+                                eventType: 'logout',
+                                firstName,
+                                lastName,
+                                sessionToken
+                            })
+                        }).catch((error) => console.warn('No se pudo cerrar la sesión en Sheets.', error));
+                    }
+                    sessionStorage.removeItem(SERVER_SESSION_KEY);
+                    sessionStorage.removeItem(SESSION_REVOKED_KEY);
+                    sessionStorage.removeItem(SESSION_OK_KEY);
+                    loginRecordSent = false;
+                } catch (error) {
+                    console.warn('No se pudo limpiar el estado de sesión.', error);
+                }
             }
 
             function resetStoredAccess() {
@@ -7215,9 +7311,9 @@
                 }
 
                 try {
+                    clearSessionFlag();
                     localStorage.removeItem(STORAGE_KEYS.code);
                     localStorage.removeItem(STUDENT_IDENTITY_KEY);
-                    clearSessionFlag();
                 } catch (error) {
                     console.error('No se pudo cerrar la sesión del alumno.', error);
                     Swal.fire({
@@ -7281,7 +7377,7 @@
                     allowEscapeKey: false,
                     showCancelButton: false,
                     customClass: { popup: 'access-gate', htmlContainer: 'access-gate' },
-                    preConfirm: () => {
+                    preConfirm: async () => {
                         const displayFirst = document.getElementById('swal-first-name')?.value.trim() || '';
                         const displayLast = document.getElementById('swal-last-name')?.value.trim() || '';
                         const first = normalizeName(displayFirst);
@@ -7341,7 +7437,16 @@
                             }
                         }
 
-                        saveAccess(first, last, requiredCode, displayFirst, displayLast);
+                        try {
+                            await saveAccess(first, last, requiredCode, displayFirst, displayLast);
+                        } catch (error) {
+                            Swal.showValidationMessage(
+                                error.sessionExpired
+                                    ? 'Esta cuenta se abrió en otro dispositivo. Pulsa «Salir» para iniciar una sesión nueva.'
+                                    : 'No se pudo iniciar sesión con el servidor. Comprueba la conexión e inténtalo de nuevo.'
+                            );
+                            return false;
+                        }
                         introSound.currentTime = 0;
                         introSound.play().catch(error => console.warn('No se pudo reproducir el sonido de la intro:', error));
                         return full;
@@ -7432,6 +7537,8 @@
 
                 if (!hasValidAccess) {
                     askForName();
+                } else if (sessionStorage.getItem(SESSION_REVOKED_KEY) === 'true') {
+                    window.dispatchEvent(new Event('dialogserversessionexpired'));
                 } else {
                     const displayName = (displayKey, nameKey) => {
                         const savedDisplayName = localStorage.getItem(displayKey);
@@ -7444,7 +7551,28 @@
                     sendLoginRecord(
                         displayName(STORAGE_KEYS.displayFirst, STORAGE_KEYS.first),
                         displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last)
-                    );
+                    ).catch((error) => {
+                        if (!error.sessionExpired && window.Swal && typeof Swal.fire === 'function') {
+                            Swal.fire({
+                                icon: 'error',
+                                title: 'No se pudo iniciar sesión',
+                                text: 'Comprueba la conexión e inténtalo de nuevo.'
+                            });
+                        }
+                    });
+                    window.setInterval(() => {
+                        const token = sessionStorage.getItem(SERVER_SESSION_KEY);
+                        if (!token || sessionStorage.getItem(SESSION_REVOKED_KEY) === 'true') return;
+                        sendLoginRecord(
+                            displayName(STORAGE_KEYS.displayFirst, STORAGE_KEYS.first),
+                            displayName(STORAGE_KEYS.displayLast, STORAGE_KEYS.last),
+                            true
+                        ).catch((error) => {
+                            if (!error.sessionExpired) {
+                                console.warn('No se pudo verificar la sesión con el servidor.', error);
+                            }
+                        });
+                    }, 30000);
                 }
                 if (restoreDialogUsers) {
                     let restoreAttempts = 0;

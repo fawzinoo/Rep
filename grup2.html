@@ -5149,7 +5149,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
-        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzs3T8LHa7ljUkja2JVE9CaJgmMTP3X0sAbJ3fLwvxg3Bbzc7NPayFn_67EWXcUmpzANg/exec';
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwLtDF-uD24jjsoBhXgCBA0crokPRpCJq7YkvcNWYKpbXAycOn3xBCAuATow1XvIPifxQ/exec';
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -7197,6 +7197,72 @@
             let gatePromptOpen = false;
             let loginRecordSent = false;
             let sessionExpirationPromise = null;
+            let lastPresenceStatus = '';
+            let lastPresenceSentAt = 0;
+
+            function getStudentPresenceStatus() {
+                return navigator.onLine !== false &&
+                    document.visibilityState === 'visible' &&
+                    document.hasFocus()
+                    ? 'Sí'
+                    : 'No';
+            }
+
+            function sendStudentPresence({ presenceOverride = '' } = {}) {
+                const first = localStorage.getItem(STORAGE_KEYS.displayFirst) ||
+                    localStorage.getItem(STORAGE_KEYS.first) || '';
+                const last = localStorage.getItem(STORAGE_KEYS.displayLast) ||
+                    localStorage.getItem(STORAGE_KEYS.last) || '';
+                const sessionToken = sessionStorage.getItem(SERVER_SESSION_KEY) || '';
+                if (!first || !last || !sessionToken) return Promise.resolve(false);
+
+                const presence = presenceOverride || getStudentPresenceStatus();
+                const now = Date.now();
+                if (
+                    presence === lastPresenceStatus &&
+                    now - lastPresenceSentAt < 5000
+                ) return Promise.resolve(true);
+                lastPresenceStatus = presence;
+                lastPresenceSentAt = now;
+
+                return fetch(LOGIN_SHEETS_URL, {
+                    method: 'POST',
+                    mode: 'cors',
+                    keepalive: true,
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: JSON.stringify({
+                        eventType: 'presence',
+                        firstName: first,
+                        lastName: last,
+                        sessionToken,
+                        presence
+                    })
+                }).then((response) => {
+                    if (!response.ok || response.type === 'opaque') {
+                        throw new Error(`Sheets respondió con el estado ${response.status || 'desconocido'}.`);
+                    }
+                    return response.json();
+                }).then((result) => {
+                    if (result?.sessionExpired) {
+                        window.dispatchEvent(new Event('dialogserversessionexpired'));
+                        return false;
+                    }
+                    if (result?.ok !== true) {
+                        throw new Error(result?.error || 'Sheets no actualizó el estado de presencia.');
+                    }
+                    return true;
+                }).catch((error) => {
+                    console.warn('No se pudo actualizar la presencia del alumno.', error);
+                    return false;
+                });
+            }
+
+            document.addEventListener('visibilitychange', () => sendStudentPresence());
+            window.addEventListener('focus', () => sendStudentPresence());
+            window.addEventListener('blur', () => sendStudentPresence());
+            window.addEventListener('online', () => sendStudentPresence());
+            window.addEventListener('pagehide', () => sendStudentPresence({ presenceOverride: 'No' }));
+            window.addEventListener('pageshow', () => sendStudentPresence());
 
             function sendLoginRecord(first, last, { accessCode = '', force = false } = {}) {
                 if (loginRecordSent && !force) {
@@ -7215,6 +7281,7 @@
                         lastName: last,
                         sessionToken,
                         accessCode,
+                        presence: getStudentPresenceStatus(),
                         completedAt: new Date().toISOString()
                     })
                 }).then((response) => {

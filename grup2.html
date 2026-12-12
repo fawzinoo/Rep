@@ -6087,6 +6087,38 @@
         const SHEETS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbykV9EZQrby9frGbZU5OXGe7jQ2w8NjNoNsvOynuwlv1_yZW6QHWlNuEw0u4E2gKW7F1A/exec';
         const hasDialogUserStorage = () =>
             typeof window.dialogUserStorage?.clearCurrentUserData === 'function';
+        const readCurrentDialogIdentity = () => {
+            try {
+                if (!localStorage.getItem('access_code')?.trim()) return null;
+                const identity = readStoredIdentity();
+                const firstName = (
+                    localStorage.getItem('access_first_name') ||
+                    (typeof identity?.firstName === 'string' ? identity.firstName : '')
+                ).trim();
+                const lastName = (
+                    localStorage.getItem('access_last_name') ||
+                    (typeof identity?.lastName === 'string' ? identity.lastName : '')
+                ).trim();
+                if (!firstName || !lastName) return null;
+                const normalizeIdentityPart = (value) => String(value)
+                    .trim()
+                    .toLocaleLowerCase('es')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/\s+/g, ' ');
+                return {
+                    firstName,
+                    lastName,
+                    key: JSON.stringify([
+                        normalizeIdentityPart(firstName),
+                        normalizeIdentityPart(lastName)
+                    ])
+                };
+            } catch (error) {
+                console.warn('No se pudo leer la identidad activa del alumno.', error);
+                return null;
+            }
+        };
         const dialogResultRequests = new Map();
         const dialogResultsSent = new Set();
 
@@ -6122,23 +6154,12 @@
                 : null;
             const topic = card?.querySelector('.locked-title, h1, h2, h3')?.textContent?.trim() || '';
             const completedAt = new Date(result.timestamp);
-            let firstName = '';
-            let lastName = '';
-
-            try {
-                const identity = readStoredIdentity();
-                firstName = (
-                    localStorage.getItem('access_first_name') ||
-                    (typeof identity?.firstName === 'string' ? identity.firstName : '')
-                ).trim();
-                lastName = (
-                    localStorage.getItem('access_last_name') ||
-                    (typeof identity?.lastName === 'string' ? identity.lastName : '')
-                ).trim();
-            } catch (error) {
-                console.warn('No se pudieron leer el nombre y los apellidos del usuario.', error);
+            const identity = readCurrentDialogIdentity();
+            if (!identity) {
+                console.warn(`No se envió el resultado de ${activityId}: no hay una sesión activa.`);
                 return Promise.resolve(false);
             }
+            const { firstName, lastName } = identity;
 
             if (!firstName || !lastName || !unitNumber || !topic || Number.isNaN(completedAt.getTime())) {
                 console.warn(`No se envió el resultado de ${activityId}: falta la identidad o la información del tema.`);
@@ -6187,9 +6208,10 @@
                 activityId,
                 result.timestamp
             ]);
-            const inFlightRequest = dialogResultRequests.get(submissionId);
+            const requestKey = JSON.stringify([identity.key, submissionId]);
+            const inFlightRequest = dialogResultRequests.get(requestKey);
             if (inFlightRequest) return inFlightRequest;
-            if (!force && dialogResultsSent.has(submissionId)) return Promise.resolve(true);
+            if (!force && dialogResultsSent.has(requestKey)) return Promise.resolve(true);
 
             const payload = {
                 firstName,
@@ -6220,60 +6242,47 @@
                 if (result?.ok !== true) {
                     throw new Error(result?.error || 'Sheets no confirmó el registro.');
                 }
-                dialogResultsSent.add(submissionId);
+                dialogResultsSent.add(requestKey);
                 console.info(`Resultado de ${activityId} confirmado por Sheets.`);
                 return true;
             }).catch((error) => {
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);
                 return false;
             }).finally(() => {
-                dialogResultRequests.delete(submissionId);
+                dialogResultRequests.delete(requestKey);
             });
-            dialogResultRequests.set(submissionId, request);
+            dialogResultRequests.set(requestKey, request);
             return request;
         };
 
         window.sendDialogResultToSheet = sendDialogResultToSheet;
 
-        let dialogResultsReconciliationPromise = null;
-        let lastDialogResultsReconciliationAt = 0;
+        const dialogResultsReconciliationRequests = new Map();
+        const lastDialogResultsReconciliationAt = new Map();
+        const dialogResultsReconciliationVersions = new Map();
         const reconcileDialogResultsFromSheet = ({ force = false } = {}) => {
             if (!hasDialogUserStorage()) {
                 console.error('No se reconciliarán resultados de Diálogos: falta dialog-storage-scope.js.');
                 return Promise.resolve(false);
             }
-            if (dialogResultsReconciliationPromise) return dialogResultsReconciliationPromise;
-            if (!force && Date.now() - lastDialogResultsReconciliationAt < 30000) {
+            const identity = readCurrentDialogIdentity();
+            if (!identity) return Promise.resolve(false);
+            const inFlightRequest = dialogResultsReconciliationRequests.get(identity.key);
+            if (inFlightRequest) return inFlightRequest;
+            const lastReconciliationAt = lastDialogResultsReconciliationAt.get(identity.key) || 0;
+            if (!force && Date.now() - lastReconciliationAt < 30000) {
                 return Promise.resolve(true);
             }
+            const reconciliationVersion = dialogResultsReconciliationVersions.get(identity.key) || 0;
+            const isCurrentReconciliation = () =>
+                readCurrentDialogIdentity()?.key === identity.key &&
+                (dialogResultsReconciliationVersions.get(identity.key) || 0) === reconciliationVersion;
 
-            dialogResultsReconciliationPromise = (async () => {
-                let firstName = '';
-                let lastName = '';
-                try {
-                    const identity = readStoredIdentity();
-                    firstName = (
-                        localStorage.getItem('access_first_name') ||
-                        (typeof identity?.firstName === 'string' ? identity.firstName : '')
-                    ).trim();
-                    lastName = (
-                        localStorage.getItem('access_last_name') ||
-                        (typeof identity?.lastName === 'string' ? identity.lastName : '')
-                    ).trim();
-                } catch (error) {
-                    console.warn('No se pudo leer la identidad para recuperar los resultados de diálogos.', error);
-                    return false;
-                }
-
-                if (!firstName || !lastName) {
-                    console.warn('No se sincronizaron los resultados de diálogos: falta la identidad del alumno.');
-                    return false;
-                }
-
+            const request = (async () => {
                 const url = new URL(SHEETS_WEB_APP_URL);
                 url.searchParams.set('action', 'getStudentResults');
-                url.searchParams.set('firstName', firstName);
-                url.searchParams.set('lastName', lastName);
+                url.searchParams.set('firstName', identity.firstName);
+                url.searchParams.set('lastName', identity.lastName);
                 const controller = new AbortController();
                 const timeoutId = window.setTimeout(() => controller.abort(), 15000);
                 let responseData;
@@ -6294,6 +6303,7 @@
                 } finally {
                     window.clearTimeout(timeoutId);
                 }
+                if (!isCurrentReconciliation()) return false;
 
                 const remoteResults = new Map();
                 responseData.results.forEach((remote) => {
@@ -6388,7 +6398,8 @@
                 });
 
                 updateDialogPointsSummaries();
-                lastDialogResultsReconciliationAt = Date.now();
+                if (!isCurrentReconciliation()) return false;
+                lastDialogResultsReconciliationAt.set(identity.key, Date.now());
                 const uploads = await Promise.all(
                     pendingUploads.map(([id, result]) => sendDialogResultToSheet(id, result))
                 );
@@ -6400,9 +6411,10 @@
                 console.error('No se pudieron reconciliar los resultados de diálogos con Sheets.', error);
                 return false;
             }).finally(() => {
-                dialogResultsReconciliationPromise = null;
+                dialogResultsReconciliationRequests.delete(identity.key);
             });
-            return dialogResultsReconciliationPromise;
+            dialogResultsReconciliationRequests.set(identity.key, request);
+            return request;
         };
 
         const syncNewDialogResults = () => reconcileDialogResultsFromSheet();
@@ -6535,13 +6547,20 @@
                 }
                 sheetResetCompleted = true;
 
+                const identity = readCurrentDialogIdentity();
+                if (identity) {
+                    dialogResultsReconciliationVersions.set(
+                        identity.key,
+                        (dialogResultsReconciliationVersions.get(identity.key) || 0) + 1
+                    );
+                    lastDialogResultsReconciliationAt.delete(identity.key);
+                }
                 window.dialogUserStorage.clearCurrentUserData();
                 dialogConfigs.forEach(({ id }) => {
                     activityRenderers[id]?.renderBadge();
                 });
                 dialogResultRequests.clear();
                 dialogResultsSent.clear();
-                lastDialogResultsReconciliationAt = 0;
                 updateDialogPointsSummaries();
 
                 await Swal.fire({

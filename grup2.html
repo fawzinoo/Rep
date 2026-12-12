@@ -6399,11 +6399,9 @@
                     const remote = remoteResults.get(id);
                     let local = null;
                     let lock = null;
-                    let attemptState = null;
                     try {
                         local = JSON.parse(localStorage.getItem(resultKey) || 'null');
                         lock = JSON.parse(localStorage.getItem(lockKey) || 'null');
-                        attemptState = JSON.parse(localStorage.getItem(attemptKey) || 'null');
                     } catch (error) {
                         console.warn(`No se pudo leer el estado local de ${id}; se intentará recuperar desde Sheets.`, error);
                     }
@@ -6422,14 +6420,7 @@
                     const expiresAt = localIsNewer && Number.isFinite(lock?.expiresAt)
                         ? lock.expiresAt
                         : (Number.isFinite(selected.retryAt) ? selected.retryAt : selected.timestamp + 86400000);
-                    const storedCount = Number.isInteger(attemptState?.count)
-                        ? Math.max(0, attemptState.count)
-                        : 0;
-                    const attemptCount = Math.max(
-                        storedCount,
-                        remote ? remote.attempt + (localIsNewer ? 1 : 0) : 1,
-                        localIsNewer && storedCount === 0 ? 1 : 0
-                    );
+                    const attemptCount = remote ? remote.attempt + (localIsNewer ? 1 : 0) : 1;
                     const attemptId = Number.isFinite(expiresAt) && expiresAt > Date.now()
                         ? expiresAt
                         : selected.timestamp;
@@ -6475,10 +6466,15 @@
                 const uploads = await Promise.all(
                     pendingUploads.map(([id, result]) => sendDialogResultToSheet(id, result))
                 );
-                if (uploads.some((saved) => !saved)) {
+                const failedCount = uploads.filter((saved) => !saved).length;
+                if (failedCount > 0) {
                     console.warn('Algunos resultados locales siguen pendientes de sincronización con Sheets.');
                 }
-                return true;
+                return {
+                    ok: failedCount === 0,
+                    uploadedCount: uploads.length - failedCount,
+                    failedCount
+                };
             })().catch((error) => {
                 console.error('No se pudieron reconciliar los resultados de diálogos con Sheets.', error);
                 return false;
@@ -6502,21 +6498,17 @@
             let modalMessage = '';
 
             try {
-                const requests = dialogConfigs.flatMap(({ id }) => {
-                    const rawResult = localStorage.getItem(`${id}LastResult`);
-                    return rawResult ? [sendDialogResultToSheet(id, rawResult, { force: true })] : [];
-                });
-                const outcomes = await Promise.all(requests);
-                if (outcomes.length === 0) {
-                    modalIcon = 'info';
-                    modalTitle = 'Todo al día';
-                    modalMessage = 'No había datos para enviar.';
-                } else if (outcomes.every(Boolean)) {
-                    modalMessage = 'Se enviaron los datos.';
-                } else {
+                const syncResult = await reconcileDialogResultsFromSheet({ force: true });
+                if (!syncResult || syncResult.ok !== true) {
                     modalIcon = 'warning';
                     modalTitle = 'Inténtalo de nuevo';
-                    modalMessage = 'No se pudieron enviar algunos datos.';
+                    modalMessage = 'No se pudieron sincronizar algunos resultados pendientes.';
+                } else if (syncResult.uploadedCount === 0) {
+                    modalIcon = 'info';
+                    modalTitle = 'Todo al día';
+                    modalMessage = 'No hay resultados pendientes.';
+                } else {
+                    modalMessage = `Se sincronizaron ${syncResult.uploadedCount} resultado${syncResult.uploadedCount === 1 ? '' : 's'} pendiente${syncResult.uploadedCount === 1 ? '' : 's'}.`;
                 }
             } catch (error) {
                 console.error('No se pudieron sincronizar los resultados locales.', error);

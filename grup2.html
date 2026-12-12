@@ -306,8 +306,6 @@
             background: #dc3545;
         }
 
-        .student-presence-updated,
-        .student-presence-empty,
         .student-presence-error {
             margin: 8px 4px;
             color: #64748b;
@@ -7868,7 +7866,6 @@
             let modalOpen = false;
             let requestInFlight = false;
             let modalRefreshTimer = null;
-            let lastUpdatedAt = 0;
             let lastError = '';
 
             const readSessionIdentity = () => {
@@ -7896,23 +7893,14 @@
                 );
 
                 if (!modalContent) return;
-                const { updated, groups, error } = modalContent;
-                updated.textContent = lastUpdatedAt
-                    ? `Actualizado: ${new Date(lastUpdatedAt).toLocaleTimeString('es')}`
-                    : 'Consultando el estado de conexión…';
+                const { groups, error } = modalContent;
                 error.textContent = lastError;
                 groups.replaceChildren();
-                if (!roster) {
-                    const loading = document.createElement('p');
-                    loading.className = 'student-presence-empty';
-                    loading.textContent = 'Cargando la lista de personas…';
-                    groups.appendChild(loading);
-                    return;
-                }
+                if (!roster) return;
 
                 [
-                    { title: `Viendo esta pestaña (${viewing.length})`, users: viewing, status: 'Sí' },
-                    { title: `En otra pestaña, aplicación o sin conexión (${away.length})`, users: away, status: 'No' }
+                    { title: 'En línea', users: viewing, status: 'Sí' },
+                    { title: 'Desconectado', users: away, status: 'No' }
                 ].forEach(({ title, users, status }) => {
                     const group = document.createElement('section');
                     group.className = 'student-presence-group';
@@ -7921,24 +7909,17 @@
                     heading.textContent = title;
                     group.appendChild(heading);
 
-                    if (!users.length) {
-                        const empty = document.createElement('p');
-                        empty.className = 'student-presence-empty';
-                        empty.textContent = 'Nadie en este estado.';
-                        group.appendChild(empty);
-                    } else {
-                        users.forEach((user) => {
-                            const row = document.createElement('div');
-                            row.className = 'student-presence-user';
-                            const dot = document.createElement('span');
-                            dot.className = `student-presence-dot ${status === 'Sí' ? 'is-viewing' : 'is-away'}`;
-                            dot.setAttribute('aria-label', status === 'Sí' ? 'Viendo la pestaña' : 'No está viendo la pestaña');
-                            const name = document.createElement('span');
-                            name.textContent = `${user.firstName} ${user.surnameInitials}`.trim();
-                            row.append(dot, name);
-                            group.appendChild(row);
-                        });
-                    }
+                    users.forEach((user) => {
+                        const row = document.createElement('div');
+                        row.className = 'student-presence-user';
+                        const dot = document.createElement('span');
+                        dot.className = `student-presence-dot ${status === 'Sí' ? 'is-viewing' : 'is-away'}`;
+                        dot.setAttribute('aria-label', status === 'Sí' ? 'En línea' : 'Desconectado');
+                        const name = document.createElement('span');
+                        name.textContent = `${user.firstName} ${user.surnameInitials}`.trim();
+                        row.append(dot, name);
+                        group.appendChild(row);
+                    });
                     groups.appendChild(group);
                 });
             };
@@ -7973,7 +7954,6 @@
                         throw new Error(result?.error || 'La hoja devolvió una lista de presencia inválida.');
                     }
                     roster = result.users;
-                    lastUpdatedAt = Date.now();
                 } catch (error) {
                     lastError = error.name === 'AbortError'
                         ? 'La consulta de presencia tardó demasiado.'
@@ -7994,20 +7974,16 @@
 
                 const content = document.createElement('div');
                 content.className = 'student-presence-roster';
-                const updated = document.createElement('p');
-                updated.className = 'student-presence-updated';
-                updated.setAttribute('aria-live', 'polite');
                 const error = document.createElement('p');
                 error.className = 'student-presence-error';
                 error.setAttribute('role', 'status');
                 const groups = document.createElement('div');
-                content.append(updated, error, groups);
-                modalContent = { updated, error, groups };
+                content.append(error, groups);
+                modalContent = { error, groups };
                 modalOpen = true;
                 renderRoster();
 
                 Swal.fire({
-                    title: 'Personas viendo la pestaña',
                     html: content,
                     width: 440,
                     confirmButtonText: 'Cerrar',

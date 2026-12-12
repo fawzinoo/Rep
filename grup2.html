@@ -958,6 +958,26 @@
             -webkit-tap-highlight-color: transparent;
         }
 
+        .gate-storage-cleanup {
+            width: 100%;
+            margin-top: 8px;
+            padding: 9px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            background: #f8fafc;
+            color: #334155;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .gate-storage-cleanup-status {
+            min-height: 18px;
+            margin: 4px 0 0;
+            color: #64748b;
+            font-size: 12px;
+        }
+
         .gate-code-toggle:hover {
             color: #5b21b6;
         }
@@ -5373,6 +5393,33 @@
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
         window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzCGtBaAovw_nWlZ6rXOgbqoKRrjcLhRr5OWKxbp-TBF0ERqPU093idzVkivTYTmNFTaA/exec';
+        window.cleanupSafeSiteStorage = () => {
+            const now = Date.now();
+            let removedItems = 0;
+            let estimatedBytes = 0;
+            for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+                const key = localStorage.key(index);
+                if (!key) continue;
+
+                let shouldRemove = key === 'access_display_first_name' ||
+                    key === 'access_display_last_name';
+                if (!shouldRemove && key.includes('QuizLockState')) {
+                    try {
+                        const state = JSON.parse(localStorage.getItem(key) || 'null');
+                        shouldRemove = Number.isFinite(state?.expiresAt) && state.expiresAt <= now;
+                    } catch (_) {
+                        shouldRemove = false;
+                    }
+                }
+                if (!shouldRemove) continue;
+
+                const value = localStorage.getItem(key) || '';
+                estimatedBytes += (key.length + value.length) * 2;
+                localStorage.removeItem(key);
+                removedItems += 1;
+            }
+            return { removedItems, estimatedBytes };
+        };
 
         const normalizeInput = (value) => (value || '').toString().trim().toLowerCase();
 
@@ -7648,8 +7695,8 @@
                 await sendLoginRecord(displayFirst, displayLast, { accessCode: code });
                 localStorage.setItem(STORAGE_KEYS.first, first);
                 localStorage.setItem(STORAGE_KEYS.last, last);
-                localStorage.setItem(STORAGE_KEYS.displayFirst, displayFirst);
-                localStorage.setItem(STORAGE_KEYS.displayLast, displayLast);
+                localStorage.removeItem(STORAGE_KEYS.displayFirst);
+                localStorage.removeItem(STORAGE_KEYS.displayLast);
                 localStorage.removeItem(STORAGE_KEYS.code);
                 try {
                     removeAuthState(SESSION_REVOKED_KEY);
@@ -7771,6 +7818,12 @@
                                     <i class="fas fa-eye" aria-hidden="true"></i>
                                 </button>
                             </div>
+                            <button id="gate-storage-cleanup" class="gate-storage-cleanup" type="button">
+                                Liberar espacio seguro
+                            </button>
+                            <p id="gate-storage-cleanup-status" class="gate-storage-cleanup-status" role="status">
+                                Solo elimina nombres duplicados y temporizadores caducados; conserva resultados y progreso.
+                            </p>
                         </div>
                     </div>
                 `,
@@ -7860,6 +7913,8 @@
                         const lastInput = document.getElementById('swal-last-name');
                         const codeInput = document.getElementById('swal-code');
                         const codeToggle = document.getElementById('swal-code-toggle');
+                        const cleanupButton = document.getElementById('gate-storage-cleanup');
+                        const cleanupStatus = document.getElementById('gate-storage-cleanup-status');
                         const storedFirstRaw =
                             localStorage.getItem(STORAGE_KEYS.displayFirst) ||
                             localStorage.getItem(STORAGE_KEYS.first) ||
@@ -7881,6 +7936,20 @@
                             icon?.classList.toggle('fa-eye', !showCode);
                             icon?.classList.toggle('fa-eye-slash', showCode);
                             codeInput.focus();
+                        });
+                        cleanupButton?.addEventListener('click', () => {
+                            cleanupButton.disabled = true;
+                            try {
+                                const result = window.cleanupSafeSiteStorage();
+                                cleanupStatus.textContent = result.removedItems
+                                    ? `Se eliminaron ${result.removedItems} datos temporales (aprox. ${Math.ceil(result.estimatedBytes / 1024)} KB). Los resultados siguen intactos.`
+                                    : 'No había datos temporales que limpiar. Los resultados siguen intactos.';
+                            } catch (error) {
+                                console.warn('No se pudo liberar el espacio temporal del sitio.', error);
+                                cleanupStatus.textContent = 'Safari no permitió limpiar los datos temporales.';
+                            } finally {
+                                cleanupButton.disabled = false;
+                            }
                         });
 
                         // Permitir enviar con Enter desde cualquier campo

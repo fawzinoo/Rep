@@ -6238,12 +6238,84 @@
                     throw new Error(`Sheets respondió con el estado ${response.status || 'desconocido'}.`);
                 }
                 return response.json();
-            }).then((result) => {
-                if (result?.ok !== true) {
-                    throw new Error(result?.error || 'Sheets no confirmó el registro.');
+            }).then((responseData) => {
+                if (responseData?.ok !== true) {
+                    throw new Error(responseData?.error || 'Sheets no confirmó el registro.');
+                }
+
+                const serverResult = responseData.result;
+                if (
+                    (responseData.cooldown || responseData.duplicate) &&
+                    serverResult &&
+                    Number.isInteger(serverResult.correct) &&
+                    Number.isInteger(serverResult.total) &&
+                    Number.isFinite(serverResult.timestamp)
+                ) {
+                    const serverExpiresAt = Number.isFinite(responseData.retryAt)
+                        ? responseData.retryAt
+                        : serverResult.timestamp + 86400000;
+                    const serverAttempt = Number.isInteger(responseData.attempt)
+                        ? responseData.attempt
+                        : (Number.isInteger(serverResult.attempt) ? serverResult.attempt : attempt);
+                    localStorage.setItem(resultKey, JSON.stringify({
+                        state: serverResult.state || (
+                            serverResult.correct === serverResult.total
+                                ? 'perfect'
+                                : (serverResult.correct === 0 ? 'none' : (serverResult.total - serverResult.correct > serverResult.correct ? 'weak' : 'strong'))
+                        ),
+                        title: '',
+                        percent: Number.isFinite(serverResult.percent)
+                            ? serverResult.percent
+                            : Math.round((serverResult.correct / serverResult.total) * 100),
+                        correct: serverResult.correct,
+                        total: serverResult.total,
+                        timestamp: serverResult.timestamp
+                    }));
+                    if (serverExpiresAt > Date.now()) {
+                        localStorage.setItem(lockKey, JSON.stringify({
+                            status: 'active',
+                            expiresAt: Math.trunc(serverExpiresAt)
+                        }));
+                    } else {
+                        localStorage.removeItem(lockKey);
+                    }
+                    localStorage.setItem(`${activityId}DialogAttemptState`, JSON.stringify({
+                        count: serverAttempt,
+                        lastAttemptId: serverExpiresAt,
+                        lastResultTimestamp: serverResult.timestamp
+                    }));
+                    activityRenderers[activityId]?.renderBadge();
+                    updateDialogPointsSummaries();
+                } else if (Number.isInteger(responseData.attempt)) {
+                    const attemptStateKey = `${activityId}DialogAttemptState`;
+                    const serverExpiresAt = Number.isFinite(responseData.retryAt)
+                        ? responseData.retryAt
+                        : expiresAt;
+                    let currentAttemptState = {};
+                    try {
+                        currentAttemptState = JSON.parse(localStorage.getItem(attemptStateKey) || 'null') || {};
+                    } catch (_) { }
+                    localStorage.setItem(attemptStateKey, JSON.stringify({
+                        ...currentAttemptState,
+                        count: responseData.attempt,
+                        lastAttemptId: serverExpiresAt,
+                        lastResultTimestamp: Number.isFinite(responseData.timestamp) ? responseData.timestamp : result.timestamp
+                    }));
+                    if (serverExpiresAt > Date.now()) {
+                        localStorage.setItem(lockKey, JSON.stringify({
+                            status: 'active',
+                            expiresAt: Math.trunc(serverExpiresAt)
+                        }));
+                    }
+                    activityRenderers[activityId]?.renderBadge();
+                    updateDialogPointsSummaries();
                 }
                 dialogResultsSent.add(requestKey);
-                console.info(`Resultado de ${activityId} confirmado por Sheets.`);
+                console.info(
+                    responseData.cooldown
+                        ? `Sheets conservó el resultado anterior de ${activityId}; el tema sigue bloqueado.`
+                        : `Resultado de ${activityId} confirmado por Sheets.`
+                );
                 return true;
             }).catch((error) => {
                 console.error(`No se pudo enviar el resultado de ${activityId} a Sheets.`, error);
@@ -6349,7 +6421,7 @@
 
                     const expiresAt = localIsNewer && Number.isFinite(lock?.expiresAt)
                         ? lock.expiresAt
-                        : selected.timestamp + 86400000;
+                        : (Number.isFinite(selected.retryAt) ? selected.retryAt : selected.timestamp + 86400000);
                     const storedCount = Number.isInteger(attemptState?.count)
                         ? Math.max(0, attemptState.count)
                         : 0;

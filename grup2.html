@@ -959,23 +959,56 @@
         }
 
         .gate-storage-cleanup {
-            width: 100%;
-            margin-top: 8px;
-            padding: 9px 12px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            position: absolute;
+            top: 50%;
+            right: 0;
+            width: 32px;
+            height: 32px;
+            flex: 0 0 32px;
+            padding: 0;
             border: 1px solid #cbd5e1;
-            border-radius: 9px;
+            border-radius: 50%;
             background: #f8fafc;
-            color: #334155;
-            font-size: 13px;
-            font-weight: 700;
+            color: #64748b;
             cursor: pointer;
+            transform: translateY(-50%);
+            -webkit-tap-highlight-color: transparent;
         }
 
-        .gate-storage-cleanup-status {
-            min-height: 18px;
-            margin: 4px 0 0;
-            color: #64748b;
-            font-size: 12px;
+        .gate-storage-cleanup:hover {
+            background: #f1f5f9;
+            color: #5b21b6;
+        }
+
+        .gate-storage-cleanup:focus-visible {
+            outline: 2px solid #7c3aed;
+            outline-offset: 2px;
+        }
+
+        .gate-storage-cleanup i {
+            font-size: 15px;
+        }
+
+        .gate-storage-cleanup.is-cleaning i {
+            animation: gate-wrench-adjust 800ms ease-in-out;
+            transform-origin: 50% 50%;
+        }
+
+        @keyframes gate-wrench-adjust {
+            0% { transform: rotate(0deg); }
+            22% { transform: rotate(-32deg); }
+            48% { transform: rotate(26deg); }
+            72% { transform: rotate(-12deg); }
+            100% { transform: rotate(0deg); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .gate-storage-cleanup.is-cleaning i {
+                animation-duration: 1ms;
+            }
         }
 
         .gate-code-toggle:hover {
@@ -988,7 +1021,12 @@
         }
 
         .access-gate .swal2-actions {
+            position: relative;
+            width: 100%;
             margin: 8px auto 0 !important;
+            flex-direction: row !important;
+            justify-content: center !important;
+            gap: 8px !important;
         }
 
         .access-gate .swal2-confirm {
@@ -2371,7 +2409,7 @@
             <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px;">
                 <button class="exam-choice-btn a21" type="button" id="btn-exam-a21">
                     <i class="fas fa-graduation-cap"></i>
-                    Resultado del examen A2.1
+                    Resultado del examen A1
                 </button>
             </div>
             
@@ -7818,12 +7856,9 @@
                                     <i class="fas fa-eye" aria-hidden="true"></i>
                                 </button>
                             </div>
-                            <button id="gate-storage-cleanup" class="gate-storage-cleanup" type="button">
-                                Liberar espacio seguro
+                            <button id="gate-storage-cleanup" class="gate-storage-cleanup" type="button" aria-label="Liberar espacio temporal">
+                                <i class="fas fa-wrench" aria-hidden="true"></i>
                             </button>
-                            <p id="gate-storage-cleanup-status" class="gate-storage-cleanup-status" role="status">
-                                Solo elimina nombres duplicados y temporizadores caducados; conserva resultados y progreso.
-                            </p>
                         </div>
                     </div>
                 `,
@@ -7914,7 +7949,7 @@
                         const codeInput = document.getElementById('swal-code');
                         const codeToggle = document.getElementById('swal-code-toggle');
                         const cleanupButton = document.getElementById('gate-storage-cleanup');
-                        const cleanupStatus = document.getElementById('gate-storage-cleanup-status');
+                        document.querySelector('.access-gate .swal2-actions')?.append(cleanupButton);
                         const storedFirstRaw =
                             localStorage.getItem(STORAGE_KEYS.displayFirst) ||
                             localStorage.getItem(STORAGE_KEYS.first) ||
@@ -7940,16 +7975,17 @@
                         cleanupButton?.addEventListener('click', () => {
                             cleanupButton.disabled = true;
                             try {
-                                const result = window.cleanupSafeSiteStorage();
-                                cleanupStatus.textContent = result.removedItems
-                                    ? `Se eliminaron ${result.removedItems} datos temporales (aprox. ${Math.ceil(result.estimatedBytes / 1024)} KB). Los resultados siguen intactos.`
-                                    : 'No había datos temporales que limpiar. Los resultados siguen intactos.';
+                                window.cleanupSafeSiteStorage();
                             } catch (error) {
                                 console.warn('No se pudo liberar el espacio temporal del sitio.', error);
-                                cleanupStatus.textContent = 'Safari no permitió limpiar los datos temporales.';
-                            } finally {
-                                cleanupButton.disabled = false;
                             }
+                            cleanupButton.classList.remove('is-cleaning');
+                            void cleanupButton.offsetWidth;
+                            cleanupButton.classList.add('is-cleaning');
+                            window.setTimeout(() => {
+                                cleanupButton.classList.remove('is-cleaning');
+                                cleanupButton.disabled = false;
+                            }, 850);
                         });
 
                         // Permitir enviar con Enter desde cualquier campo
@@ -8312,7 +8348,7 @@
             if (!btnA21 || !(window.Swal && typeof Swal.fire === 'function')) return;
 
             const endpoint = 'https://script.google.com/macros/s/AKfycbxPEvW2jGhUMwGSFnfEx7IwoAM3FG297HfAAfrUbSuRTsrBcQ5_dsrBjgPVYoNstrpsHg/exec';
-            const title = 'Resultados del examen A2.1';
+            const title = 'Resultados del examen A1';
 
             const sendViewed = async (numero, nombre, apellido, estado = 'Si') => {
                 try {

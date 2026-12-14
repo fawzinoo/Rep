@@ -153,6 +153,7 @@
             display: flex;
             flex-direction: column;
             align-items: center;
+            --audio-progress: 0%;
             margin-bottom: 16px;
             overflow: hidden;
             border: 1px solid rgba(148, 163, 184, 0.22);
@@ -163,8 +164,21 @@
                 linear-gradient(135deg, #fff1f2, #eef2ff 55%, #fdf2f8);
         }
 
+        .audio-visualizer::before {
+            content: "";
+            position: absolute;
+            z-index: 0;
+            inset: 0 auto 0 0;
+            width: var(--audio-progress);
+            border-radius: inherit;
+            background: linear-gradient(90deg, rgba(37, 99, 235, 0.16), rgba(14, 165, 233, 0.24));
+            pointer-events: none;
+            transition: width 0.2s linear;
+        }
+
         .audio-visualizer__stage {
             position: relative;
+            z-index: 1;
             display: grid;
             place-items: center;
             flex: 0 0 auto;
@@ -293,6 +307,10 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
+            .audio-visualizer::before {
+                transition: none;
+            }
+
             .audio-visualizer.is-playing .audio-visualizer__ring,
             .audio-visualizer.is-playing .audio-visualizer__bars span {
                 animation: none;
@@ -312,6 +330,7 @@
             justify-content: center;
             margin: 0 auto;
             position: relative;
+            z-index: 1;
             padding: 8px 20px;
             border-radius: 999px;
             background: linear-gradient(135deg, #c81d25, #f87171);
@@ -2173,8 +2192,17 @@
         const dialogAudio = new Audio('https://fawzinoo.github.io/audios/dialu1d1.mp3');
         dialogAudio.preload = 'auto';
         const audioVisualizer = document.getElementById('audio-visualizer');
+        const updateAudioVisualizerProgress = () => {
+            if (!audioVisualizer) return;
+            const duration = dialogAudio.duration;
+            const progress = Number.isFinite(duration) && duration > 0
+                ? Math.min(100, Math.max(0, (dialogAudio.currentTime / duration) * 100))
+                : 0;
+            audioVisualizer.style.setProperty('--audio-progress', `${progress}%`);
+        };
         const syncAudioVisualizer = () => {
             audioVisualizer?.classList.toggle('is-playing', !dialogAudio.paused);
+            updateAudioVisualizerProgress();
         };
         // Reproductor independiente para las píldoras (segmentos)
         const pillAudio = new Audio('https://fawzinoo.github.io/audios/dialu1d1.mp3');
@@ -3029,6 +3057,9 @@
             setPlayPulse(false);
             persistAudioState('player', { lastAction: 'play' });
         });
+        dialogAudio.addEventListener('loadedmetadata', updateAudioVisualizerProgress);
+        dialogAudio.addEventListener('durationchange', updateAudioVisualizerProgress);
+        dialogAudio.addEventListener('seeked', updateAudioVisualizerProgress);
         dialogAudio.addEventListener('pause', () => {
             syncAudioVisualizer();
             if (suppressDialogPauseHandler) {
@@ -3064,6 +3095,7 @@
         });
         dialogAudio.addEventListener('timeupdate', () => {
             if (!dialogAudio.paused) {
+                updateAudioVisualizerProgress();
                 highlightPlayerLine(dialogAudio.currentTime);
                 persistAudioState('player');
             }

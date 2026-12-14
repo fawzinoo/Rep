@@ -1525,6 +1525,11 @@
             fill: #f8fafc;
         }
 
+        .audio-topic-card {
+            width: min(100%, 420px);
+            justify-self: center;
+        }
+
         .card h1,
         .locked-card h1 {
             margin: 0;
@@ -5503,7 +5508,7 @@
 
 
         const STUDENT_IDENTITY_KEY = `${PARENT_ID}_student_identity_v1`;
-        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwafzVDAbXEMX_uHKDvWAFUOU9Ds9mb_9tIVlv_mZuZBZ9m7vOJOVSOYEEXR6Pbh040gw/exec';
+        window.STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxD9hM53aqUk7tqiYOFfVwUy7n_vrI6tLiMnVWCyMs3TkTXxWr-qi9-T2kQmAMGgmXUgQ/exec';
         window.cleanupSafeSiteStorage = () => {
             const now = Date.now();
             let removedItems = 0;
@@ -6759,55 +6764,6 @@
 
         window.sendDialogResultToSheet = sendDialogResultToSheet;
 
-        const sendAudioListenRequest = async (eventType, activityId, extra = {}) => {
-            if (activityId !== 'u1t7') {
-                throw new Error('La actividad auditiva indicada no es válida.');
-            }
-            const identity = readCurrentDialogIdentity();
-            const sessionToken = readAuthState('dialog_server_session') || '';
-            if (!identity || !sessionToken || readAuthState('dialog_session_revoked') === 'true') {
-                throw new Error('Inicia sesión para registrar las escuchas.');
-            }
-            const controller = new AbortController();
-            const timeoutId = window.setTimeout(() => controller.abort(), 15000);
-            try {
-                const response = await fetch(SHEETS_WEB_APP_URL, {
-                    method: 'POST',
-                    mode: 'cors',
-                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-                    body: JSON.stringify({
-                        eventType,
-                        firstName: identity.firstName,
-                        lastName: identity.lastName,
-                        sessionToken,
-                        activityId,
-                        ...extra
-                    }),
-                    cache: 'no-store',
-                    signal: controller.signal
-                });
-                if (!response.ok) {
-                    throw new Error(`Sheets respondió con el estado ${response.status}.`);
-                }
-                const responseData = await response.json();
-                if (responseData?.sessionExpired) {
-                    window.dispatchEvent(new Event('dialogserversessionexpired'));
-                }
-                if (!responseData || typeof responseData !== 'object') {
-                    throw new Error('Sheets devolvió una respuesta inválida.');
-                }
-                return responseData;
-            } finally {
-                window.clearTimeout(timeoutId);
-            }
-        };
-        window.getAudioListenState = (activityId) =>
-            sendAudioListenRequest('getAudioListenState', activityId);
-        window.startAudioListen = (activityId, options = {}) =>
-            sendAudioListenRequest('startAudioListen', activityId, options);
-        window.finishAudioListen = (activityId, listenId, status) =>
-            sendAudioListenRequest('finishAudioListen', activityId, { listenId, status });
-
         const dialogResultsReconciliationRequests = new Map();
         const lastDialogResultsReconciliationAt = new Map();
         const dialogResultsReconciliationVersions = new Map();
@@ -7606,7 +7562,12 @@
             });
         }
 
+        const audioTopicUrl = buildSessionUrl(
+            'https://fawzinoo.github.io/Rep/auditivau1d1.html',
+            'u1t7'
+        );
         const audioTopicLink = document.querySelector('[data-card-id="audio-u1d1"] a');
+        if (audioTopicLink) audioTopicLink.href = audioTopicUrl;
         audioTopicLink?.addEventListener('click', async (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -7623,11 +7584,7 @@
                 });
                 return;
             }
-            const activityUrl = buildSessionUrl(
-                'https://fawzinoo.github.io/Rep/auditivau1d1.html',
-                'u1t7'
-            );
-            abrirEnIframe(activityUrl, 'En la escuela de idiomas');
+            window.location.href = audioTopicUrl;
         });
 
 

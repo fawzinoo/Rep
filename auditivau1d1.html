@@ -1713,6 +1713,51 @@
         const PARENT_SESSION_KEY = parentSlug ? `${parentSlug}_session_v1` : '';
         const PARENT_SESSION_META_KEY = parentSlug ? `${PARENT_SESSION_KEY}_meta` : '';
         const REQUIRED_ACTIVITY_ID = 'u1t7';
+        const STUDENT_ACCESS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbxD9hM53aqUk7tqiYOFfVwUy7n_vrI6tLiMnVWCyMs3TkTXxWr-qi9-T2kQmAMGgmXUgQ/exec';
+        const readAudioStudentIdentity = () => {
+            const firstName = (localStorage.getItem('access_first_name') || '').trim();
+            const lastName = (localStorage.getItem('access_last_name') || '').trim();
+            const sessionToken = localStorage.getItem('dialog_server_session') || '';
+            if (
+                localStorage.getItem('access_gate_ok') !== 'true' ||
+                localStorage.getItem('dialog_session_revoked') === 'true' ||
+                !firstName || !lastName || !sessionToken
+            ) return null;
+            return { firstName, lastName, sessionToken };
+        };
+        const sendAudioApiRequest = async (eventType, payload = {}) => {
+            const identity = readAudioStudentIdentity();
+            if (!identity) {
+                throw new Error('La sesión de grup2 no está activa. Vuelve a iniciar sesión.');
+            }
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+            try {
+                const response = await fetch(STUDENT_ACCESS_ENDPOINT, {
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                    body: JSON.stringify({ eventType, ...identity, ...payload }),
+                    cache: 'no-store',
+                    keepalive: true,
+                    signal: controller.signal
+                });
+                if (!response.ok) {
+                    throw new Error(`El servidor respondió con el estado ${response.status}.`);
+                }
+                const data = await response.json();
+                if (data?.sessionExpired) {
+                    localStorage.setItem('dialog_session_revoked', 'true');
+                    throw new Error(data.error || 'La sesión ya no es válida. Vuelve a iniciar sesión.');
+                }
+                if (!data || typeof data !== 'object') {
+                    throw new Error('El servidor devolvió una respuesta inválida.');
+                }
+                return data;
+            } finally {
+                window.clearTimeout(timeoutId);
+            }
+        };
 
         const readParentSession = () => {
             let meta = null;
@@ -1727,7 +1772,7 @@
             return { token, expiresAt };
         };
 
-        const DEV_BYPASS = true; // poner en false antes de publicar
+        const DEV_BYPASS = false;
 
         (() => {
             if (DEV_BYPASS) {
@@ -1832,10 +1877,11 @@
 
         let questions = shuffle([...baseQuestions]);
 
-        // Claves que usará la página padre (g.html) para mostrar porcentaje y timer
+        // Shared result state lets grup2 restore badges and cooldowns when the student returns.
         const ACTIVITY_ID = 'u1t7';
         const PARENT_RESULT_KEY = `${ACTIVITY_ID}LastResult`;
         const PARENT_LOCK_KEY = `${ACTIVITY_ID}QuizLockState`;
+        let audioAttemptNumber = 1;
 
         const persistParentLock = (expiresAt) => {
             try {
@@ -1849,6 +1895,60 @@
 
         const clearParentLock = () => {
             try { localStorage.removeItem(PARENT_LOCK_KEY); } catch (_) { }
+        };
+
+        const sendAudioQuizResult = async (rawResult) => {
+            const result = JSON.parse(rawResult);
+            const response = await sendAudioApiRequest('result', {
+                unit: 'Unidad 1',
+                topic: 'En la escuela de idiomas',
+                activityId: ACTIVITY_ID,
+                correct: result.correct,
+                total: result.total,
+                percent: result.correct / result.total,
+                listenCount: result.listenCount,
+                attempt: audioAttemptNumber,
+                submissionId: JSON.stringify([ACTIVITY_ID, result.timestamp]),
+                completedAt: new Date(result.timestamp).toISOString()
+            });
+            if (response.ok !== true) {
+                throw new Error(response.error || 'Sheets no confirmó el resultado.');
+            }
+
+            const serverResult = response.result;
+            if ((response.cooldown || response.duplicate) && serverResult) {
+                const serverRetryAt = Number.isFinite(response.retryAt)
+                    ? response.retryAt
+                    : serverResult.timestamp + 86400000;
+                localStorage.setItem(PARENT_RESULT_KEY, JSON.stringify({
+                    state: serverResult.state || 'strong',
+                    title: '',
+                    percent: serverResult.percent,
+                    correct: serverResult.correct,
+                    total: serverResult.total,
+                    listenCount: serverResult.listenCount ?? audioListenCount,
+                    timestamp: serverResult.timestamp
+                }));
+                persistParentLock(serverRetryAt);
+                audioListenLocked = serverRetryAt > Date.now();
+                if (Number.isInteger(serverResult.attempt)) {
+                    audioAttemptNumber = serverResult.attempt;
+                }
+            } else if (Number.isInteger(response.attempt)) {
+                audioAttemptNumber = response.attempt;
+                const retryAt = Number.isFinite(response.retryAt)
+                    ? response.retryAt
+                    : result.timestamp + 86400000;
+                localStorage.setItem(`${ACTIVITY_ID}DialogAttemptState`, JSON.stringify({
+                    count: response.attempt,
+                    lastAttemptId: retryAt,
+                    lastResultTimestamp: result.timestamp
+                }));
+                persistParentLock(retryAt);
+                audioListenLocked = retryAt > Date.now();
+            }
+            updateAudioListenControls();
+            return true;
         };
 
         const persistParentResult = (state, detail = {}) => {
@@ -1871,17 +1971,10 @@
                 persistParentLock(detail.expiresAt);
             }
             if (savedResult && detail.sendToSheet === true) {
-                try {
-                    const sendResult = window.parent?.sendDialogResultToSheet;
-                    if (typeof sendResult === 'function') {
-                        const request = sendResult(ACTIVITY_ID, savedResult);
-                        request?.catch?.((error) => {
-                            console.error(`No se pudo enviar el resultado de ${ACTIVITY_ID} a Sheets.`, error);
-                        });
-                    }
-                } catch (error) {
-                    console.error(`No se pudo iniciar el envío del resultado de ${ACTIVITY_ID} a Sheets.`, error);
-                }
+                sendAudioQuizResult(savedResult).catch((error) => {
+                    console.error(`No se pudo enviar el resultado de ${ACTIVITY_ID} a Sheets.`, error);
+                    setStatus('Resultado guardado en este dispositivo; se sincronizará al volver a grup2.');
+                });
             }
         };
 
@@ -2644,33 +2737,16 @@
             if (statusEl) statusEl.textContent = message;
         };
 
-        const hasParentAudioApi = () =>
-            window.parent !== window &&
-            typeof window.parent.getAudioListenState === 'function' &&
-            typeof window.parent.startAudioListen === 'function' &&
-            typeof window.parent.finishAudioListen === 'function';
-
         const initializeAudioListenState = async () => {
             try {
-                if (!hasParentAudioApi()) {
-                    const isLocalPreview = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-                    if (!DEV_BYPASS || !isLocalPreview) {
-                        throw new Error('Abre este audio desde la sección Audios con una sesión activa.');
-                    }
-                    await Promise.resolve();
-                    if (['stop', 'ended'].includes(savedAudioLastAction)) {
-                        activeListenId = null;
-                    }
-                    audioListenReady = true;
-                    updateAudioListenControls();
-                    return true;
-                }
-
-                const state = await window.parent.getAudioListenState(ACTIVITY_ID);
+                const state = await sendAudioApiRequest('getAudioListenState', {
+                    activityId: ACTIVITY_ID
+                });
                 if (!state?.ok) {
                     throw new Error(state?.error || 'No se pudo consultar el límite de escuchas.');
                 }
                 audioListenCount = Number.isInteger(state.listenCount) ? state.listenCount : 0;
+                audioAttemptNumber = Number.isInteger(state.attempt) ? state.attempt : 1;
                 audioListenLocked = state.cooldown === true &&
                     Number.isFinite(state.retryAt) && state.retryAt > Date.now();
                 if (audioListenLocked) {
@@ -2722,32 +2798,30 @@
                 throw new Error('Has usado las tres escuchas disponibles.');
             }
 
-            if (hasParentAudioApi()) {
-                const started = await window.parent.startAudioListen(ACTIVITY_ID);
-                if (!started?.ok) {
-                    throw new Error(started?.error || 'No se pudo iniciar la escucha.');
+            const started = await sendAudioApiRequest('startAudioListen', {
+                activityId: ACTIVITY_ID
+            });
+            if (!started?.ok) {
+                throw new Error(started?.error || 'No se pudo iniciar la escucha.');
+            }
+            audioListenCount = Number.isInteger(started.listenCount)
+                ? started.listenCount
+                : audioListenCount;
+            audioAttemptNumber = Number.isInteger(started.attempt)
+                ? started.attempt
+                : audioAttemptNumber;
+            if (started.listenLimitReached || started.cooldown) {
+                audioListenLocked = started.cooldown === true;
+                if (audioListenLocked && Number.isFinite(started.retryAt)) {
+                    persistParentLock(started.retryAt);
                 }
-                audioListenCount = Number.isInteger(started.listenCount)
-                    ? started.listenCount
-                    : audioListenCount;
-                if (started.listenLimitReached || started.cooldown) {
-                    audioListenLocked = started.cooldown === true;
-                    if (audioListenLocked && Number.isFinite(started.retryAt)) {
-                        persistParentLock(started.retryAt);
-                    }
-                    persistAudioListenState();
-                    updateAudioListenControls();
-                    throw new Error(started.message || 'Has usado las tres escuchas disponibles.');
-                }
-                activeListenId = typeof started.listenId === 'string' ? started.listenId : null;
-                if (!activeListenId) {
-                    throw new Error('Sheets no devolvió el identificador de escucha.');
-                }
-            } else if (DEV_BYPASS) {
-                audioListenCount += 1;
-                activeListenId = `preview-${Date.now()}`;
-            } else {
-                throw new Error('No se pudo conectar con la sesión para registrar la escucha.');
+                persistAudioListenState();
+                updateAudioListenControls();
+                throw new Error(started.message || 'Has usado las tres escuchas disponibles.');
+            }
+            activeListenId = typeof started.listenId === 'string' ? started.listenId : null;
+            if (!activeListenId) {
+                throw new Error('Sheets no devolvió el identificador de escucha.');
             }
             persistAudioListenState();
             updateAudioListenControls();
@@ -2758,11 +2832,11 @@
             if (!listenId) return audioFinishPromise;
             activeListenId = null;
             persistAudioListenState();
-            if (!hasParentAudioApi()) {
-                updateAudioListenControls();
-                return audioFinishPromise;
-            }
-            audioFinishPromise = window.parent.finishAudioListen(ACTIVITY_ID, listenId, status)
+            audioFinishPromise = sendAudioApiRequest('finishAudioListen', {
+                activityId: ACTIVITY_ID,
+                listenId,
+                status
+            })
                 .then((response) => {
                     if (!response?.ok) {
                         throw new Error(response?.error || 'No se pudo cerrar la escucha.');

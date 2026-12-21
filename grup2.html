@@ -9270,6 +9270,18 @@
                 });
             };
 
+            let prevOnlineMap = null;
+            const showPresenceToast = (label, online) => {
+                const toast = document.getElementById('network-status-toast');
+                const text = document.getElementById('network-status-toast-text');
+                if (!toast || !text) return;
+                if (window.__presenceToastTimer) clearTimeout(window.__presenceToastTimer);
+                toast.classList.remove('is-online', 'is-offline');
+                toast.classList.add(online ? 'is-online' : 'is-offline', 'is-visible');
+                text.textContent = label;
+                window.__presenceToastTimer = setTimeout(() => toast.classList.remove('is-visible'), 3500);
+            };
+
             const refreshRoster = async () => {
                 if (requestInFlight || document.visibilityState === 'hidden') return;
                 const identity = readSessionIdentity();
@@ -9300,6 +9312,28 @@
                         throw new Error(result?.error || 'La hoja devolvió una lista de presencia inválida.');
                     }
                     roster = result.users;
+                    const nextOnlineMap = new Map();
+                    roster.forEach((u) => {
+                        if (u.presence === 'Sí') {
+                            const key = `${u.firstName} ${u.surnameInitials}`.trim();
+                            nextOnlineMap.set(key, key);
+                        }
+                    });
+                    if (prevOnlineMap !== null) {
+                        for (const name of nextOnlineMap.keys()) {
+                            if (!prevOnlineMap.has(name)) {
+                                showPresenceToast(`${name} está en línea`, true);
+                                break;
+                            }
+                        }
+                        for (const name of prevOnlineMap.keys()) {
+                            if (!nextOnlineMap.has(name)) {
+                                showPresenceToast(`${name} se ha desconectado`, false);
+                                break;
+                            }
+                        }
+                    }
+                    prevOnlineMap = nextOnlineMap;
                 } catch (error) {
                     lastError = error.name === 'AbortError'
                         ? 'La consulta de presencia tardó demasiado.'

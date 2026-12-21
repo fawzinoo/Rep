@@ -1578,6 +1578,71 @@
         }
         .quiz-reward-modal__card h2 { margin: 0 0 8px; font-size: 21px; }
         .quiz-reward-modal__card p { margin: 0 0 18px; color: #475569; line-height: 1.5; }
+        .text-page {
+            position: relative;
+        }
+        .points-info-btn {
+            position: absolute;
+            top: 28px;
+            right: 16px;
+            z-index: 20;
+            width: 38px;
+            height: 38px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #1d4ed8;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+        }
+        .points-info-btn:hover {
+            background: #eff6ff;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
+        }
+        .points-info-list {
+            list-style: none;
+            margin: 0 0 18px;
+            padding: 0;
+            text-align: left;
+            display: grid;
+            gap: 8px;
+        }
+        .points-info-list li {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 12px;
+            border-radius: 10px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            font-size: 14px;
+            color: #334155;
+        }
+        .points-info-badge {
+            font-weight: 700;
+            font-size: 13px;
+            padding: 2px 8px;
+            border-radius: 999px;
+        }
+        .points-info-badge--plus {
+            background: #dcfce7;
+            color: #15803d;
+        }
+        .points-info-badge--zero {
+            background: #e2e8f0;
+            color: #475569;
+        }
+        .points-info-badge--minus {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
         .quiz-reward-modal__button {
             min-width: 112px;
             padding: 10px 20px;
@@ -1670,6 +1735,15 @@
             font-weight: 600;
             color: #b45309;
             white-space: nowrap;
+        }
+
+        @keyframes liveScoreFlash {
+            0% { box-shadow: 0 0 0 0 #fff700, 0 2px 8px rgba(217, 119, 6, 0.1); }
+            50% { box-shadow: 0 0 16px 8px #fff700, 0 2px 8px rgba(217, 119, 6, 0.18); }
+            100% { box-shadow: 0 0 0 0 #fff700, 0 2px 8px rgba(217, 119, 6, 0.1); }
+        }
+        .quiz-live-score-pill.flash {
+            animation: liveScoreFlash 0.7s;
         }
 
         .quiz-bonus-pill {
@@ -2136,6 +2210,9 @@
                 <span class="quiz-shard"></span>
             </div>
             <section class="text-page">
+                <button class="points-info-btn" id="points-info-btn" type="button" aria-label="Información de puntos" title="Puntos">
+                    <i class="bi bi-info-lg" aria-hidden="true"></i>
+                </button>
                 <div class="audio-visualizer" id="audio-visualizer" role="group" aria-live="polite"
                     aria-label="Auriculares. Quedan 3 escuchas.">
                     <div class="audio-visualizer__stage" aria-hidden="true">
@@ -2272,6 +2349,21 @@
             <button class="quiz-reward-modal__button" id="quiz-reward-close" type="button">Continuar</button>
         </section>
     </div>
+    <div class="quiz-reward-modal" id="points-info-modal" hidden>
+        <section class="quiz-reward-modal__card" role="dialog" aria-modal="true" aria-labelledby="points-info-title">
+            <div class="quiz-reward-modal__icon quiz-reward-modal__icon--info" aria-hidden="true">i</div>
+            <h2 id="points-info-title">Puntos</h2>
+            <ul class="points-info-list">
+                <li><span>1.ª escucha</span><span class="points-info-badge points-info-badge--plus">+2</span></li>
+                <li><span>2.ª escucha</span><span class="points-info-badge points-info-badge--plus">+1</span></li>
+                <li><span>3.ª escucha</span><span class="points-info-badge points-info-badge--zero">0</span></li>
+                <li><span>Velocidad 1x</span><span class="points-info-badge points-info-badge--zero">0</span></li>
+                <li><span>Velocidad 0.8x</span><span class="points-info-badge points-info-badge--minus">−1</span></li>
+                <li><span>Velocidad 0.7x</span><span class="points-info-badge points-info-badge--minus">−2</span></li>
+            </ul>
+            <button class="quiz-reward-modal__button" id="points-info-close" type="button">Entendido</button>
+        </section>
+    </div>
     <div class="speed-confirm-modal" id="speed-confirm-modal" hidden>
         <section class="speed-confirm-modal__card" role="dialog" aria-modal="true" aria-labelledby="speed-confirm-title" aria-describedby="speed-confirm-message">
             <div class="speed-confirm-modal__icon" id="speed-confirm-icon" aria-hidden="true"></div>
@@ -2353,7 +2445,7 @@
             return { token, expiresAt };
         };
 
-        const DEV_BYPASS = true;
+        const DEV_BYPASS = false;
 
         (() => {
             if (DEV_BYPASS) {
@@ -3282,7 +3374,30 @@
             if (attempt !== 1) return 0;
             return listenCount === 1 ? 2 : listenCount === 2 ? 1 : 0;
         };
+        let activeNotiAudio = null;
+        const stopNotiAudio = () => {
+            if (!activeNotiAudio) return;
+            try {
+                activeNotiAudio.pause();
+                activeNotiAudio.currentTime = 0;
+            } catch (_) {}
+            activeNotiAudio = null;
+        };
+        const playNotiAudio = (num) => {
+            stopNotiAudio();
+            try {
+                const a = new Audio(`https://fawzinoo.github.io/audios/noti${num}.mp3`);
+                a.preload = 'auto';
+                activeNotiAudio = a;
+                a.addEventListener('ended', () => {
+                    if (activeNotiAudio === a) activeNotiAudio = null;
+                }, { once: true });
+                const p = a.play();
+                if (p?.catch) p.catch(() => {});
+            } catch (_) {}
+        };
         const closeQuizReward = () => {
+            stopNotiAudio();
             if (quizRewardModal) quizRewardModal.hidden = true;
             quizRewardClose?.blur();
         };
@@ -3298,6 +3413,7 @@
             quizRewardMessage.textContent = points === 2
                 ? 'Ganas 2 puntos por tu primera escucha completa.'
                 : 'Ganas 1 punto por tu segunda escucha completa.';
+            playNotiAudio(points === 2 ? 1 : 2);
             quizRewardModal.hidden = false;
             quizRewardClose?.focus();
             return true;
@@ -3310,6 +3426,7 @@
             }
             quizRewardTitle.textContent = 'Sin escuchas';
             quizRewardMessage.textContent = 'Ya usaste las 3 escuchas. Ahora puedes empezar el quiz.';
+            playNotiAudio(3);
             quizRewardModal.hidden = false;
             quizRewardClose?.focus();
         };
@@ -3321,9 +3438,30 @@
             }
             quizRewardTitle.textContent = 'Antes de empezar';
             quizRewardMessage.textContent = 'Primero, escucha todo el diálogo. Después, podrás empezar el quiz.';
+            playNotiAudio(4);
             quizRewardModal.hidden = false;
             quizRewardClose?.focus();
         };
+        const pointsInfoBtn = document.getElementById('points-info-btn');
+        const pointsInfoModal = document.getElementById('points-info-modal');
+        const pointsInfoClose = document.getElementById('points-info-close');
+        const closePointsInfo = () => {
+            if (pointsInfoModal) pointsInfoModal.hidden = true;
+            pointsInfoClose?.blur();
+        };
+        pointsInfoBtn?.addEventListener('click', () => {
+            if (pointsInfoModal) {
+                pointsInfoModal.hidden = false;
+                pointsInfoClose?.focus();
+            }
+        });
+        pointsInfoClose?.addEventListener('click', closePointsInfo);
+        pointsInfoModal?.addEventListener('click', (e) => {
+            if (e.target === pointsInfoModal) closePointsInfo();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && pointsInfoModal && !pointsInfoModal.hidden) closePointsInfo();
+        });
         quizRewardClose?.addEventListener('click', () => {
             closeQuizReward();
             const startQuiz = pendingQuizStart;
@@ -3342,7 +3480,7 @@
         const audioListenStatusEl = document.getElementById('audio-listen-status');
         const audioListenCounterEl = document.getElementById('audio-listen-count');
         const audioListenCounterValueEl = audioListenCounterEl?.querySelector('.audio-visualizer__count-value');
-        if (quizStartControl) quizStartControl.disabled = false; // Desactivado temporalmente para pruebas en local
+        if (quizStartControl) quizStartControl.disabled = !canStartListen;
 
         const persistAudioListenState = () => {
             if (!storageAvailable) return;
@@ -3362,7 +3500,7 @@
                     !dialogAudio.paused;
             }
             if (quizStartControl) {
-                quizStartControl.disabled = false; // Desactivado temporalmente: !canStartListen;
+                quizStartControl.disabled = !canStartListen;
             }
             const remaining = Math.max(0, 3 - audioListenCount);
             if (audioListenCounterEl) {
@@ -3376,7 +3514,7 @@
                 localAudioPreview
                     ? 'Auriculares. Vista previa sin registro de escuchas.'
                     : remaining === 0
-                    ? 'Auriculares. Reproducción sin límite temporalmente.'
+                    ? 'Auriculares. Escucha el diálogo completo.'
                     : `Auriculares. Quedan ${remaining} escuchas.`
             );
             let message = '';
@@ -3758,6 +3896,7 @@
                 persistAudioState('player', { force: true, lastAction: 'speed' });
             };
             const closeSpeedModal = () => {
+                stopNotiAudio();
                 if (speedModal) speedModal.hidden = true;
                 pendingSpeedSelection = null;
                 pendingSpeedButton?.focus();
@@ -3809,6 +3948,7 @@
                             : 'Esta escucha no resta puntos.';
                     }
                     if (speedModalAccept) speedModalAccept.textContent = 'Confirmar';
+                    if (deduction) playNotiAudio(speed === 0.8 ? 5 : 6);
                     if (speedModal) speedModal.hidden = false;
                     speedModalAccept?.focus();
                 });
@@ -4496,7 +4636,14 @@
             const listenPts = getListenBonusPoints(audioAttemptNumber, audioListenCount);
             const penaltyPts = audioAttemptNumber === 1 ? totalSpeedPenalty : 0;
             const totalPts = Math.max(0, score + listenPts - penaltyPts);
+            const prevTotal = el.dataset.totalPts !== undefined ? Number(el.dataset.totalPts) : null;
+            el.dataset.totalPts = String(totalPts);
             el.textContent = `★ ${totalPts} ${totalPts === 1 ? 'pt' : 'pts'}`;
+            if (prevTotal !== null && prevTotal !== totalPts) {
+                el.classList.remove('flash');
+                void el.offsetWidth;
+                el.classList.add('flash');
+            }
             el.title = `Quiz: ${score} · Escuchas: +${listenPts} · Velocidad: -${penaltyPts}`;
             const bonusPill = document.getElementById('quiz-listen-bonus-pill');
             if (bonusPill) {
@@ -4646,7 +4793,7 @@
                 event.preventDefault();
                 if (navigator.vibrate) navigator.vibrate(100);
                 // Desactivado temporalmente para pruebas en local
-                if (false && !localAudioPreview && (!audioListenReady || audioListenLocked)) {
+                if (!localAudioPreview && (!audioListenReady || audioListenLocked)) {
                     setStatus(audioListenLocked
                         ? 'Este diálogo está bloqueado durante 24 horas.'
                         : 'Espera a que se compruebe el acceso al diálogo.');

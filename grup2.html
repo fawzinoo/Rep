@@ -7496,8 +7496,18 @@
                         local.correct >= 0 &&
                         local.total > 0 &&
                         local.correct <= local.total;
-                    const localIsNewer = localIsValid && (!remote || local.timestamp > remote.timestamp);
-                    const selected = localIsNewer ? local : (remote || (localIsValid ? local : null));
+                    const isRecentUnsentLocal = localIsValid && !remote && (Date.now() - local.timestamp < 120000);
+                    if (!remote && !isRecentUnsentLocal) {
+                        if (local || lock || localStorage.getItem(attemptKey)) {
+                            localStorage.removeItem(resultKey);
+                            localStorage.removeItem(lockKey);
+                            localStorage.removeItem(attemptKey);
+                            activityRenderers[id]?.renderBadge();
+                        }
+                        return;
+                    }
+                    const localIsNewer = isRecentUnsentLocal || (localIsValid && remote && local.timestamp > remote.timestamp);
+                    const selected = localIsNewer ? local : remote;
                     if (!selected) return;
 
                     const expiresAt = localIsNewer && Number.isFinite(lock?.expiresAt)

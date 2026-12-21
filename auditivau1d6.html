@@ -3581,34 +3581,38 @@
                 throw new Error('Este diálogo está bloqueado durante 24 horas.');
             }
             if (activeListenId) return;
-            const started = await sendAudioApiRequest('startAudioListen', {
-                activityId: ACTIVITY_ID
-            });
-            if (!started?.ok) {
-                throw new Error(started?.error || 'No se pudo iniciar la escucha.');
+            if (audioListenCount >= 3) {
+                throw new Error('Has usado las tres escuchas disponibles.');
             }
-            audioListenCount = Number.isInteger(started.listenCount)
-                ? started.listenCount
-                : audioListenCount;
-            audioAttemptNumber = Number.isInteger(started.attempt)
-                ? started.attempt
-                : audioAttemptNumber;
-            quizRewardAttempt = audioAttemptNumber;
-            if (started.listenLimitReached || started.cooldown) {
-                audioListenLocked = started.cooldown === true;
-                if (audioListenLocked && Number.isFinite(started.retryAt)) {
-                    persistParentLock(started.retryAt);
+            // Start playback immediately and register listen in the background
+            activeListenId = `pending-${Date.now()}`;
+            audioListenCount = Math.min(3, audioListenCount + 1);
+            persistAudioListenState();
+            updateAudioListenControls();
+            sendAudioApiRequest('startAudioListen', {
+                activityId: ACTIVITY_ID
+            }).then((started) => {
+                if (!started?.ok) return;
+                if (Number.isInteger(started.listenCount)) audioListenCount = started.listenCount;
+                if (Number.isInteger(started.attempt)) {
+                    audioAttemptNumber = started.attempt;
+                    quizRewardAttempt = audioAttemptNumber;
+                }
+                if (started.listenLimitReached || started.cooldown) {
+                    audioListenLocked = started.cooldown === true;
+                    if (audioListenLocked && Number.isFinite(started.retryAt)) {
+                        persistParentLock(started.retryAt);
+                    }
+                    try { dialogAudio.pause(); } catch (_) {}
+                }
+                if (typeof started.listenId === 'string') {
+                    activeListenId = started.listenId;
                 }
                 persistAudioListenState();
                 updateAudioListenControls();
-                throw new Error(started.message || 'Has usado las tres escuchas disponibles.');
-            }
-            activeListenId = typeof started.listenId === 'string' ? started.listenId : null;
-            if (!activeListenId) {
-                throw new Error('Sheets no devolvió el identificador de escucha.');
-            }
-            persistAudioListenState();
-            updateAudioListenControls();
+            }).catch((err) => {
+                console.warn('No se pudo registrar la escucha en segundo plano:', err);
+            });
         };
 
         const finishCurrentAudioListen = (status) => {

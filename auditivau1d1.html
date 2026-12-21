@@ -3649,6 +3649,22 @@
                 activeListenId = canResumeSavedListen && typeof state.activeListenId === 'string'
                     ? state.activeListenId
                     : null;
+                if (!audioListenLocked && state.savedProgress && Number.isInteger(state.savedProgress.idx) && state.savedProgress.idx > 0 && state.savedProgress.idx < totalQuestions) {
+                    if (typeof restoredFromStorage === 'undefined' || !restoredFromStorage) {
+                        currentQuestionIndex = state.savedProgress.idx;
+                        score = Number.isInteger(state.savedProgress.score) ? Math.max(0, state.savedProgress.score) : score;
+                        if (Number.isFinite(state.savedProgress.penalty) && state.savedProgress.penalty > totalSpeedPenalty) {
+                            totalSpeedPenalty = state.savedProgress.penalty;
+                            try { localStorage.setItem(SPEED_PENALTY_KEY, String(totalSpeedPenalty)); } catch (_) {}
+                        }
+                        if (quizStartDiv) { quizStartDiv.hidden = true; quizStartDiv.style.display = 'none'; }
+                        if (quizBody) quizBody.style.display = '';
+                        const textPageEl = document.querySelector('.text-page');
+                        if (textPageEl) textPageEl.style.display = 'none';
+                        updateLiveScoreDisplay();
+                        renderQuestion();
+                    }
+                }
                 audioListenReady = true;
                 persistAudioListenState();
                 updateAudioListenControls();
@@ -4803,6 +4819,14 @@
             resetCountdown();
             currentQuestionIndex += 1;
             if (currentQuestionIndex < totalQuestions) {
+                if (!localAudioPreview) {
+                    sendAudioApiRequest('saveQuizProgress', {
+                        activityId: ACTIVITY_ID,
+                        idx: currentQuestionIndex,
+                        score,
+                        penalty: totalSpeedPenalty
+                    }).catch(() => {});
+                }
                 renderQuestion();
             } else {
                 buttonEl.disabled = true;
@@ -4869,7 +4893,6 @@
         const quizStartDiv = document.getElementById('quiz-start');
         const quizStartBtn = document.getElementById('quiz-start-btn');
         const restoredFromStorage = restoreQuizStateFromStorage();
-        if (restoredFromStorage) hideAuditivaLoadingOverlay();
         if (quizBody && !restoredFromStorage) {
             // ocultamos el cuerpo hasta que se pulse empezar
             quizBody.style.display = 'none';

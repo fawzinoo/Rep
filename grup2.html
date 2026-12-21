@@ -7936,14 +7936,24 @@
             });
         };
 
-        const handleDialogUsersClick = async (button) => {
+        const handleDialogUsersClick = async (button, scope = 'dialog') => {
             const originalLabel = button.querySelector('.dialog-users-label')?.textContent || 'Usuarios';
             button.disabled = true;
             if (button.querySelector('.dialog-users-label')) {
                 button.querySelector('.dialog-users-label').textContent = 'Cargando…';
             }
             try {
-                showDialogUserTotals(await loadDialogUserTotals());
+                const rawTotals = await loadDialogUserTotals();
+                const isAudioScope = scope === 'audio';
+                const filteredTotals = Array.isArray(rawTotals)
+                    ? rawTotals.filter((entry) => {
+                        const actId = String(entry?.activityId || entry?.id || '').trim().toLowerCase();
+                        if (!actId) return true;
+                        const isAudioEntry = actId === 'u1t7' || actId.startsWith('auditiva');
+                        return isAudioScope ? isAudioEntry : !isAudioEntry;
+                    })
+                    : rawTotals;
+                showDialogUserTotals(filteredTotals);
             } catch (error) {
                 console.error('No se pudo cargar el resumen de usuarios desde Sheets.', error);
                 Swal.fire({
@@ -7963,7 +7973,8 @@
         const updateDialogPointsSummaries = () => {
             dialogConfigs.forEach(({ id, cardId }) => {
                 const card = document.querySelector(`[data-card-id="${cardId}"]`);
-                const section = card?.closest('.unit-subcontent[id$="-dialogos"]');
+                const section = card?.closest('.unit-subcontent[id$="-dialogos"], .unit-subcontent[id$="-audios"]');
+                const isAudioSection = Boolean(section?.id?.endsWith('-audios'));
                 if (!section) return;
 
                 let elements = dialogPointsSummaryElements.get(section);
@@ -8003,7 +8014,7 @@
                     const usersButton = document.createElement('button');
                     usersButton.type = 'button';
                     usersButton.className = 'dialog-users-button';
-                    usersButton.setAttribute('aria-label', 'Ver usuarios, intentos y puntos de todos los temas');
+                    usersButton.setAttribute('aria-label', isAudioSection ? 'Ver clasificación de audición' : 'Ver usuarios, intentos y puntos de todos los temas');
                     const usersIcon = document.createElement('i');
                     usersIcon.className = 'fas fa-users';
                     usersIcon.setAttribute('aria-hidden', 'true');
@@ -8012,7 +8023,7 @@
                     usersLabel.className = 'dialog-users-label';
                     usersLabel.textContent = 'Usuarios';
                     usersButton.appendChild(usersLabel);
-                    usersButton.addEventListener('click', () => handleDialogUsersClick(usersButton));
+                    usersButton.addEventListener('click', () => handleDialogUsersClick(usersButton, isAudioSection ? 'audio' : 'dialog'));
                     toolbar.append(summary, usersButton);
                     const gallery = section.querySelector('.gallery');
                     if (!gallery) return;
@@ -8033,7 +8044,7 @@
                     }
                 }, 0);
                 elements.summary.querySelector('.dialog-points-count').textContent = String(earnedPoints);
-                elements.summary.setAttribute('aria-label', `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`);
+                elements.summary.setAttribute('aria-label', isAudioSection ? `Puntos de las audiciones de esta unidad: ${earnedPoints} pts` : `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`);
             });
         };
 

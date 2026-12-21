@@ -371,6 +371,80 @@
             background: #f0fdf4;
             color: #166534;
         }
+        .shared-presence-notifications {
+            position: fixed;
+            z-index: 20000;
+            top: auto;
+            right: 13px;
+            bottom: 13px;
+            display: grid;
+            width: min(468px, calc(100vw - 26px));
+            max-height: calc(100vh - 26px);
+            gap: 9px;
+            overflow-y: auto;
+            pointer-events: none;
+        }
+        @keyframes sharedPresenceNotificationIn {
+            from { opacity: 0; transform: translateX(32px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        .shared-presence-notification {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-height: 62px;
+            padding: 14px 18px;
+            border: 1px solid;
+            border-radius: 14px;
+            box-shadow: 0 16px 46px rgba(15, 23, 42, 0.32);
+            color: #fff;
+            font-size: clamp(0.8125rem, 1.95vw, 1.05rem);
+            font-weight: 700;
+            line-height: 1.25;
+            animation: sharedPresenceNotificationIn 240ms ease-out both;
+            transition: opacity 220ms ease, transform 220ms ease;
+        }
+        .shared-presence-notification.is-online {
+            border-color: #16a34a;
+            background: linear-gradient(120deg, #15803d, #22a653);
+        }
+        .shared-presence-notification.is-offline {
+            border-color: #dc2626;
+            background: linear-gradient(120deg, #b91c1c, #ef4444);
+        }
+        .shared-presence-notification.is-leaving {
+            opacity: 0;
+            transform: translateX(24px);
+        }
+        .shared-presence-notification-copy {
+            display: grid;
+            min-width: 0;
+            gap: 1px;
+        }
+        .shared-presence-notification-name {
+            min-width: 0;
+        }
+        .shared-presence-notification-status {
+            color: #fee2e2;
+            font-size: 0.78em;
+            font-style: italic;
+            font-weight: 500;
+            line-height: 1.15;
+        }
+        .shared-presence-notification.is-online .shared-presence-notification-status {
+            color: #dcfce7;
+        }
+        .shared-presence-notification-icon {
+            display: grid;
+            flex: 0 0 36px;
+            width: 36px;
+            height: 36px;
+            place-items: center;
+            border: 1px solid rgba(255, 255, 255, 0.45);
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.16);
+            font-size: 0.975rem;
+        }
         .presence-loading-overlay {
             position: fixed;
             inset: 0;
@@ -9271,15 +9345,35 @@
             };
 
             let prevOnlineMap = null;
-            const showPresenceToast = (label, online) => {
-                const toast = document.getElementById('network-status-toast');
-                const text = document.getElementById('network-status-toast-text');
-                if (!toast || !text) return;
-                if (window.__presenceToastTimer) clearTimeout(window.__presenceToastTimer);
-                toast.classList.remove('is-online', 'is-offline');
-                toast.classList.add(online ? 'is-online' : 'is-offline', 'is-visible');
-                text.textContent = label;
-                window.__presenceToastTimer = setTimeout(() => toast.classList.remove('is-visible'), 3500);
+            const showPresenceToast = (name, online) => {
+                let container = document.getElementById('shared-presence-notifications');
+                if (!container) {
+                    container = document.createElement('div');
+                    container.id = 'shared-presence-notifications';
+                    container.className = 'shared-presence-notifications';
+                    container.setAttribute('aria-live', 'polite');
+                    document.body.appendChild(container);
+                }
+                const card = document.createElement('div');
+                card.className = `shared-presence-notification ${online ? 'is-online' : 'is-offline'}`;
+                const icon = document.createElement('div');
+                icon.className = 'shared-presence-notification-icon';
+                icon.innerHTML = `<i class="fas ${online ? 'fa-user-check' : 'fa-user-slash'}" aria-hidden="true"></i>`;
+                const copy = document.createElement('div');
+                copy.className = 'shared-presence-notification-copy';
+                const nameEl = document.createElement('span');
+                nameEl.className = 'shared-presence-notification-name';
+                nameEl.textContent = name;
+                const statusEl = document.createElement('span');
+                statusEl.className = 'shared-presence-notification-status';
+                statusEl.textContent = online ? 'está en línea' : 'ha salido del aula';
+                copy.append(nameEl, statusEl);
+                card.append(icon, copy);
+                container.appendChild(card);
+                window.setTimeout(() => {
+                    card.classList.add('is-leaving');
+                    window.setTimeout(() => card.remove(), 260);
+                }, 4000);
             };
 
             const refreshRoster = async () => {
@@ -9322,14 +9416,12 @@
                     if (prevOnlineMap !== null) {
                         for (const name of nextOnlineMap.keys()) {
                             if (!prevOnlineMap.has(name)) {
-                                showPresenceToast(`${name} está en línea`, true);
-                                break;
+                                showPresenceToast(name, true);
                             }
                         }
                         for (const name of prevOnlineMap.keys()) {
                             if (!nextOnlineMap.has(name)) {
-                                showPresenceToast(`${name} se ha desconectado`, false);
-                                break;
+                                showPresenceToast(name, false);
                             }
                         }
                     }

@@ -7780,13 +7780,16 @@
             return true;
         };
 
-        const loadDialogUserTotals = async (signal) => {
+        const loadDialogUserTotals = async (signal, scope = 'dialog') => {
             const controller = new AbortController();
             const timeoutId = window.setTimeout(() => controller.abort(), 15000);
             const abortRequest = () => controller.abort();
             signal?.addEventListener('abort', abortRequest, { once: true });
             try {
-                const response = await fetch(SHEETS_WEB_APP_URL, {
+                const requestUrl = scope === 'audio'
+                    ? `${SHEETS_WEB_APP_URL}?scope=audio`
+                    : SHEETS_WEB_APP_URL;
+                const response = await fetch(requestUrl, {
                     method: 'GET',
                     mode: 'cors',
                     cache: 'no-store',
@@ -7812,7 +7815,7 @@
             }
         };
 
-        const showDialogUserTotals = (users) => {
+        const showDialogUserTotals = (users, scope = 'dialog') => {
             const content = document.createElement('div');
             content.className = 'dialog-users-list';
 
@@ -7910,7 +7913,7 @@
                         refreshInProgress = true;
                         activeRequestController = new AbortController();
                         try {
-                            renderUsers(await loadDialogUserTotals(activeRequestController.signal));
+                            renderUsers(await loadDialogUserTotals(activeRequestController.signal, scope));
                         } catch (error) {
                             if (error.name !== 'AbortError') {
                                 console.error('No se pudo actualizar el ranking de usuarios.', error);
@@ -7943,17 +7946,8 @@
                 button.querySelector('.dialog-users-label').textContent = 'Cargando…';
             }
             try {
-                const rawTotals = await loadDialogUserTotals();
-                const isAudioScope = scope === 'audio';
-                const filteredTotals = Array.isArray(rawTotals)
-                    ? rawTotals.filter((entry) => {
-                        const actId = String(entry?.activityId || entry?.id || '').trim().toLowerCase();
-                        if (!actId) return true;
-                        const isAudioEntry = actId === 'u1t7' || actId.startsWith('auditiva');
-                        return isAudioScope ? isAudioEntry : !isAudioEntry;
-                    })
-                    : rawTotals;
-                showDialogUserTotals(filteredTotals);
+                const rawTotals = await loadDialogUserTotals(undefined, scope);
+                showDialogUserTotals(rawTotals, scope);
             } catch (error) {
                 console.error('No se pudo cargar el resumen de usuarios desde Sheets.', error);
                 Swal.fire({

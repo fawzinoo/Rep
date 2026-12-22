@@ -3740,6 +3740,35 @@
                             }));
                         } catch (_) { }
                     }
+                    if (typeof renderResultsUI === 'function' && typeof startRetryCountdown === 'function') {
+                        const resObj = state.result || {};
+                        const lockedScore = Number.isInteger(resObj.correct) ? Math.min(Math.max(resObj.correct, 0), totalQuestions) : score;
+                        const lockedTotal = Number.isInteger(resObj.total) && resObj.total > 0 ? resObj.total : totalQuestions;
+                        const lockedPercent = Number.isFinite(resObj.percent) ? resObj.percent : Math.round((lockedScore / lockedTotal) * 100);
+                        score = lockedScore;
+                        locked = true;
+                        resetCountdown();
+                        if (typeof stopCorrectAudio === 'function') stopCorrectAudio();
+                        if (retryIntervalId) { clearInterval(retryIntervalId); retryIntervalId = null; }
+                        if (quizStartDiv) { quizStartDiv.hidden = true; quizStartDiv.style.display = 'none'; }
+                        if (quizBody) quizBody.style.display = '';
+                        const textPageEl = document.querySelector('.text-page');
+                        if (textPageEl) textPageEl.style.display = 'none';
+                        if (buttonEl) buttonEl.disabled = true;
+                        renderResultsUI({
+                            scoreVal: lockedScore,
+                            totalVal: lockedTotal,
+                            percentVal: lockedPercent,
+                            elapsedMsVal: 0,
+                            stateVal: computeResultState(lockedScore, lockedTotal),
+                            listenCountVal: 0,
+                            listenPointsVal: 0,
+                            speedPenaltyVal: 0,
+                            speedRateVal: 1
+                        });
+                        startRetryCountdown(Math.max(0, state.retryAt - Date.now()), state.retryAt, 0);
+                        setStatus(`Quiz finalizado. ${lockedScore}/${lockedTotal}.`);
+                    }
                 }
 
                 const savedPosition = Number(savedPlayerState?.currentTime || 0);
@@ -5218,16 +5247,13 @@
                 }
             });
         }
-        if (quizBody) quizBody.style.display = '';
-        renderQuestion();
-
-        // Mostrar pantalla de inicio y esperar a que el usuario pulse para comenzar
+        // Restaurar bloqueo de 24h o pregunta en curso antes de renderizar la pregunta 1
         const quizStartDiv = document.getElementById('quiz-start');
         const quizStartBtn = document.getElementById('quiz-start-btn');
-        const restoredFromStorage = true;
-        if (quizBody && !restoredFromStorage) {
-            // ocultamos el cuerpo hasta que se pulse empezar
-            quizBody.style.display = 'none';
+        const restoredFromStorage = restoreQuizStateFromStorage();
+        if (!restoredFromStorage) {
+            if (quizBody) quizBody.style.display = '';
+            renderQuestion();
         }
         if (quizStartBtn) {
             quizStartBtn.addEventListener('click', (event) => {

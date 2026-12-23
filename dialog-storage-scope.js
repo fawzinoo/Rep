@@ -2,7 +2,7 @@
     const userMarker = '::dialog-user:';
     const anonymousSuffix = '::dialog-anonymous';
     const dialogDataKeyPattern =
-        /^(?:(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+)(?:LastResult|QuizLockState|DialogAttemptState|TotalSpeedPenalty)|texto(?:\d+|_(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+)))$/i;
+        /^(?:(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+|lexicu\d+l\d+)(?:LastResult|QuizLockState|DialogAttemptState|TotalSpeedPenalty)|texto(?:\d+|_(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+|lexicu\d+l\d+)))$/i;
     const storagePrototype = Storage.prototype;
     const patchedMarker = '__dialogUserStorageScopeInstalled';
 
@@ -43,7 +43,7 @@
         return `${(firstHash >>> 0).toString(36)}-${(secondHash >>> 0).toString(36)}`;
     };
 
-    const dialogUrlStatePattern = /^(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+)-(?:state|cooldown)$/i;
+    const dialogUrlStatePattern = /^(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+|lexicu\d+l\d+)-(?:state|cooldown)$/i;
     const originalReplaceState = window.history.replaceState;
     const updateDialogUrlState = (urlValue, shouldTag) => {
         try {

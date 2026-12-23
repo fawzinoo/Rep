@@ -12,7 +12,7 @@
             const userMarker = '::dialog-user:';
             const anonymousSuffix = '::dialog-anonymous';
             const dialogDataKeyPattern =
-                /^(?:(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+)(?:LastResult|QuizLockState|DialogAttemptState|TotalSpeedPenalty)|texto(?:\d+|_(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+)))$/i;
+                /^(?:(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+|lexicu\d+l\d+)(?:LastResult|QuizLockState|DialogAttemptState|TotalSpeedPenalty)|texto(?:\d+|_(?:u\d+t\d+|conjugau\d+v\d+|auditivau\d+d\d+|lexicu\d+l\d+)))$/i;
             const storagePrototype = Storage.prototype;
             const patchedMarker = '__dialogUserStorageScopeInstalled';
 
@@ -12132,6 +12132,375 @@
             window.addEventListener('online', () => showToast(true));
         })();
     </script>
+
+<style id="lexic-carousel-style">
+.lexic-row-block {
+  margin: 0 0 18px;
+}
+.lexic-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 4px 10px;
+}
+.lexic-row-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.lexic-row-badge--repaso {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.25);
+}
+.lexic-row-badge--quiz {
+  background: rgba(200, 29, 37, 0.11);
+  color: #b91c1c;
+  border: 1px solid rgba(200, 29, 37, 0.25);
+}
+.lexic-row-count {
+  font-size: 0.75rem;
+  color: #64748b;
+  font-weight: 600;
+}
+.lexic-carousel-wrap {
+  position: relative;
+}
+.lexic-carousel-track {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 14px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 36px 12px 4px !important;
+  scrollbar-width: none;
+  justify-content: flex-start !important;
+}
+.lexic-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+.lexic-carousel-track > .card {
+  flex: 0 0 180px !important;
+  width: 180px !important;
+  min-width: 180px !important;
+  max-width: 180px !important;
+  scroll-snap-align: start;
+  margin: 0 !important;
+  position: relative;
+}
+@media (max-width: 600px) {
+  .lexic-carousel-track > .card {
+    flex: 0 0 156px !important;
+    width: 156px !important;
+    min-width: 156px !important;
+    max-width: 156px !important;
+  }
+}
+.lexic-quiz-card {
+  border: 1.5px solid rgba(200, 29, 37, 0.24) !important;
+  background: linear-gradient(180deg, #fff 0%, #fff7f7 100%) !important;
+}
+.lexic-quiz-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(200, 29, 37, 0.9);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.lexic-quiz-lock {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.8);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+.lexic-quiz-card img {
+  width: 100%;
+  height: 118px;
+  object-fit: cover;
+  border-radius: 10px 10px 0 0;
+  display: block;
+}
+.lexic-nav-btn {
+  display: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  align-items: center;
+  justify-content: center;
+}
+.lexic-nav-btn--prev { left: 2px; }
+.lexic-nav-btn--next { right: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .lexic-nav-btn { display: inline-flex; }
+}
+.lexic-swipe-hint {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 9;
+  display: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  pointer-events: none;
+  padding: 6px 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
+}
+.lexic-swipe-hint.is-visible { display: inline-flex; }
+.lexic-swipe-hint--right {
+  right: 8px;
+  animation: lexicNudgeRight 1.35s ease-in-out infinite;
+}
+.lexic-swipe-hint--left {
+  left: 8px;
+  animation: lexicNudgeLeft 1.35s ease-in-out infinite;
+}
+.lexic-swipe-hint svg {
+  width: 18px;
+  height: 18px;
+  stroke: #ffffff;
+  stroke-width: 2.5;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  margin: 0 -4px;
+}
+@keyframes lexicNudgeRight {
+  0%, 100% { transform: translateY(-50%) translateX(0); opacity: 0.78; }
+  50% { transform: translateY(-50%) translateX(6px); opacity: 1; }
+}
+@keyframes lexicNudgeLeft {
+  0%, 100% { transform: translateY(-50%) translateX(0); opacity: 0.78; }
+  50% { transform: translateY(-50%) translateX(-6px); opacity: 1; }
+}
+</style>
+<script id="lexic-carousel-script">
+(() => {
+  const LEXIC_QUIZZES = {"1":[{"id":"lexicu1l1","title":"El alfabeto español","img":"","count":0},{"id":"lexicu1l2","title":"Resumen de 0 a 100","img":"","count":56},{"id":"lexicu1l3","title":"Consonante + vocal","img":"https://fawzinoo.github.io/Fotos/Rbanco.jpg","count":103},{"id":"lexicu1l4","title":"Países del mundo","img":"https://flagcdn.com/w640/es.png","count":43},{"id":"lexicu1l5","title":"Gentilicios","img":"https://flagcdn.com/w640/es.png","count":28},{"id":"lexicu1l6","title":"Idiomas","img":"https://flagcdn.com/w640/es.png","count":15},{"id":"lexicu1l7","title":"Profesiones y oficios 1","img":"https://fawzinoo.github.io/Fotos/medico.webp","count":44},{"id":"lexicu1l8","title":"Lugares de trabajo","img":"https://fawzinoo.github.io/Fotos/mercado.webp","count":25}],"2":[{"id":"lexicu2l1","title":"El fin de semana I","img":"https://fawzinoo.github.io/Fotos/Escuchar-musica.webp","count":43},{"id":"lexicu2l2","title":"El fin de semana II","img":"https://fawzinoo.github.io/Fotos/escribir-un-mensaje.webp","count":19},{"id":"lexicu2l3","title":"El fin de semana III","img":"https://fawzinoo.github.io/Fotos/jugar-a-los-videojuegos.webp","count":22}],"3":[{"id":"lexicu3l1","title":"El material de clase","img":"https://fawzinoo.github.io/Fotos/lápiz.webp","count":33},{"id":"lexicu3l2","title":"Muebles de mi habitación","img":"https://fawzinoo.github.io/Fotos/DALL-E-2024-11-21-01-38-35-A-contemporary-wardrobe-isolated-on-a-plain-white-background-The-wardrobe.webp","count":16},{"id":"lexicu3l3","title":"Cuarto de baño","img":"https://fawzinoo.github.io/Fotos/DALL-E-2024-11-22-02-17-36-A-modern-toilet-isolated-on-a-plain-white-background-The-toilet-features.webp","count":16},{"id":"lexicu3l4","title":"Objetos de cocina","img":"https://fawzinoo.github.io/Fotos/DALL-E-2024-11-22-22-52-42-An-isolated-photo-of-a-modern-refrigerator-on-a-sleek-elegant-background.webp","count":34},{"id":"lexicu3l5","title":"La ciudad","img":"https://fawzinoo.github.io/Fotos/antigua.webp","count":34},{"id":"lexicu3l6","title":"El tiempo","img":"https://fawzinoo.github.io/Fotos/calor.webp","count":12},{"id":"lexicu3l7","title":"El clima","img":"https://fawzinoo.github.io/Fotos/caluroso2.webp","count":11},{"id":"lexicu3l8","title":"Las estaciones del año","img":"https://fawzinoo.github.io/Fotos/primavera.webp","count":4},{"id":"lexicu3l9","title":"Paisajes y naturaleza","img":"https://fawzinoo.github.io/Fotos/u3_montana.webp","count":15}],"4":[{"id":"lexicu4l1","title":"Ropa masculina","img":"https://fawzinoo.github.io/Fotos/camisa larga.webp","count":26},{"id":"lexicu4l2","title":"La ropa femenina","img":"https://fawzinoo.github.io/Fotos/blusa.webp","count":18},{"id":"lexicu4l3","title":"Ropa interior","img":"https://fawzinoo.github.io/Fotos/camiseta%20tirantes.webp","count":10},{"id":"lexicu4l4","title":"Accesorios","img":"https://fawzinoo.github.io/Fotos/gorra.webp","count":38},{"id":"lexicu4l5","title":"Los colores","img":"","count":21},{"id":"lexicu4l6","title":"En la tienda y compras","img":"https://fawzinoo.github.io/Fotos/u4_probador.webp","count":12},{"id":"lexicu4l7","title":"Objetos cotidianos","img":"https://fawzinoo.github.io/Fotos/u4_llaves.webp","count":12}],"5":[{"id":"lexicu5l1","title":"Árbol genealógico","img":"https://fawzinoo.github.io/Fotos/abuelo.webp","count":24},{"id":"lexicu5l2","title":"Descripción física","img":"https://fawzinoo.github.io/Fotos/alto.webp","count":21},{"id":"lexicu5l3","title":"El carácter","img":"https://pub-11bb4faf6d9e4b69841ec72f1723c243.r2.dev/amable.webp","count":19}],"6":[{"id":"lexicu6l1","title":"Mi día a día (Infinitivos)","img":"https://fawzinoo.github.io/Fotos/despertarse.webp","count":29},{"id":"lexicu6l2","title":"Mi día a día (Yo)","img":"https://fawzinoo.github.io/Fotos/levantarse.webp","count":28},{"id":"lexicu6l3","title":"¿Qué hora es?","img":"","count":33},{"id":"lexicu6l4","title":"¿A qué hora?","img":"https://fawzinoo.github.io/Fotos/levantarse.webp","count":28},{"id":"lexicu6l5","title":"Partes del día","img":"https://fawzinoo.github.io/Fotos/u6_amanecer.webp","count":6}],"7":[{"id":"lexicu7l1","title":"Frutas","img":"https://fawzinoo.github.io/Fotos/chirimoya.webp","count":25},{"id":"lexicu7l2","title":"Verduras","img":"https://fawzinoo.github.io/Fotos/pepinillo.webp","count":23},{"id":"lexicu7l3","title":"Platos típicos","img":"https://fawzinoo.github.io/Fotos/cocidomadrileno.png","count":37},{"id":"lexicu7l4","title":"Bebidas","img":"https://fawzinoo.github.io/Fotos/sangria.png","count":41},{"id":"lexicu7l5","title":"Objetos de cocina","img":"https://fawzinoo.github.io/Fotos/DALL-E-2024-11-22-22-52-42-An-isolated-photo-of-a-modern-refrigerator-on-a-sleek-elegant-background.webp","count":34},{"id":"lexicu7l6","title":"Carnes, pescados y mariscos","img":"https://fawzinoo.github.io/Fotos/u7_pollo.webp","count":15},{"id":"lexicu7l7","title":"Básicos y lácteos","img":"https://fawzinoo.github.io/Fotos/u7_leche.webp","count":15},{"id":"lexicu7l8","title":"En el restaurante y la mesa","img":"https://fawzinoo.github.io/Fotos/u7_carta.webp","count":15},{"id":"lexicu7l9","title":"Maneras de cocinar","img":"https://fawzinoo.github.io/Fotos/u7_frito.webp","count":10},{"id":"lexicu7l10","title":"Postres","img":"https://fawzinoo.github.io/Fotos/u7_helado.webp","count":12},{"id":"lexicu7l11","title":"Especias y hierbas","img":"https://fawzinoo.github.io/Fotos/u7_pimienta_negra.webp","count":15},{"id":"lexicu7l12","title":"Legumbres","img":"https://fawzinoo.github.io/Fotos/u7_alubias_blancas.webp","count":8},{"id":"lexicu7l13","title":"Cereales","img":"https://fawzinoo.github.io/Fotos/u7_trigo.webp","count":8},{"id":"lexicu7l14","title":"Cubiertos","img":"https://fawzinoo.github.io/Fotos/u7_tenedor.webp","count":8}]};
+  const HINT_KEY = "lexic_swipe_hint_done_v1";
+  const isTouch = () => window.matchMedia("(hover: none), (pointer: coarse)").matches;
+  const readHintState = () => {
+    try { return JSON.parse(localStorage.getItem(HINT_KEY) || "{}"); } catch (_) { return {}; }
+  };
+  const writeHintState = (st) => {
+    try { localStorage.setItem(HINT_KEY, JSON.stringify(st)); } catch (_) {}
+  };
+  const chevronRightSvg = "<svg viewBox=\"0 0 24 24\"><path d=\"M9 6l6 6-6 6\"/></svg><svg viewBox=\"0 0 24 24\"><path d=\"M9 6l6 6-6 6\"/></svg>";
+  const chevronLeftSvg = "<svg viewBox=\"0 0 24 24\"><path d=\"M15 6l-6 6 6 6\"/></svg><svg viewBox=\"0 0 24 24\"><path d=\"M15 6l-6 6 6 6\"/></svg>";
+
+  const openLexicQuiz = (id) => {
+    let token = "";
+    try {
+      const pId = (typeof PARENT_ID !== "undefined" && PARENT_ID) ? PARENT_ID : "grup2";
+      const sKey = pId + "_session_v1";
+      const mKey = sKey + "_meta";
+      token = (sessionStorage.getItem(sKey) || "");
+      if (!token) {
+        const meta = JSON.parse(localStorage.getItem(mKey) || "null");
+        if (meta && meta.token && (!meta.expiresAt || meta.expiresAt > Date.now())) {
+          token = meta.token;
+          try { sessionStorage.setItem(sKey, token); } catch (_) {}
+        }
+      }
+      if (!token && typeof ensureParentSession === "function") {
+        const created = ensureParentSession();
+        token = (created && created.token) ? created.token : String(created || "");
+      }
+      const url = "./" + id + ".html?v=2&parent=" + encodeURIComponent(pId) + "&activity=" + encodeURIComponent(id) + (token ? "&session=" + encodeURIComponent(token) : "");
+      window.location.href = url;
+    } catch (_) {
+      window.location.href = "./" + id + ".html?v=2";
+    }
+  };
+
+  const attachCarouselControls = (wrap, track, showHint) => {
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.className = "lexic-nav-btn lexic-nav-btn--prev";
+    prev.setAttribute("aria-label", "Anterior");
+    prev.innerHTML = "&#8249;";
+    prev.addEventListener("click", () => track.scrollBy({ left: -240, behavior: "smooth" }));
+
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "lexic-nav-btn lexic-nav-btn--next";
+    next.setAttribute("aria-label", "Siguiente");
+    next.innerHTML = "&#8250;";
+    next.addEventListener("click", () => track.scrollBy({ left: 240, behavior: "smooth" }));
+
+    wrap.appendChild(prev);
+    wrap.appendChild(next);
+
+    if (!showHint) return;
+    const hintState = readHintState();
+    if (hintState.done) return;
+
+    const hintR = document.createElement("span");
+    hintR.className = "lexic-swipe-hint lexic-swipe-hint--right";
+    hintR.innerHTML = chevronRightSvg;
+    const hintL = document.createElement("span");
+    hintL.className = "lexic-swipe-hint lexic-swipe-hint--left";
+    hintL.innerHTML = chevronLeftSvg;
+    wrap.appendChild(hintR);
+    wrap.appendChild(hintL);
+
+    let phase = hintState.rightDone ? "left" : "right";
+    let maxScroll = 0;
+    const refreshHints = () => {
+      if (!isTouch()) {
+        hintR.classList.remove("is-visible");
+        hintL.classList.remove("is-visible");
+        return;
+      }
+      hintR.classList.toggle("is-visible", phase === "right");
+      hintL.classList.toggle("is-visible", phase === "left");
+    };
+    refreshHints();
+
+    track.addEventListener("scroll", () => {
+      const x = track.scrollLeft;
+      if (phase === "right" && x > 45) {
+        maxScroll = Math.max(maxScroll, x);
+        phase = "left";
+        writeHintState({ rightDone: true, done: false });
+        refreshHints();
+      } else if (phase === "left") {
+        if (x > maxScroll) maxScroll = x;
+        if (maxScroll - x > 35 || x < 12) {
+          phase = "done";
+          writeHintState({ rightDone: true, done: true });
+          refreshHints();
+        }
+      }
+    }, { passive: true });
+  };
+
+  const initLexicCarousels = () => {
+    let hintAttached = false;
+    Object.keys(LEXIC_QUIZZES).sort((a, b) => +a - +b).forEach((unit) => {
+      const container = document.getElementById("unit" + unit + "-lexico");
+      if (!container || container.dataset.lexicCarouselsInit === "1") return;
+      container.dataset.lexicCarouselsInit = "1";
+
+      const repasoGallery = container.querySelector(".gallery");
+      if (repasoGallery) {
+        const repasoCards = repasoGallery.querySelectorAll(".card").length;
+        const repasoBlock = document.createElement("div");
+        repasoBlock.className = "lexic-row-block";
+        repasoBlock.innerHTML = "<div class=\"lexic-row-header\"><span class=\"lexic-row-badge lexic-row-badge--repaso\">Repaso</span><span class=\"lexic-row-count\">" + repasoCards + " temas</span></div>";
+        const rWrap = document.createElement("div");
+        rWrap.className = "lexic-carousel-wrap";
+        repasoGallery.classList.add("lexic-carousel-track");
+        repasoGallery.parentNode.insertBefore(repasoBlock, repasoGallery);
+        rWrap.appendChild(repasoGallery);
+        repasoBlock.appendChild(rWrap);
+        attachCarouselControls(rWrap, repasoGallery, !hintAttached);
+        hintAttached = true;
+      }
+
+      const quizzes = LEXIC_QUIZZES[unit] || [];
+      if (quizzes.length) {
+        const qBlock = document.createElement("div");
+        qBlock.className = "lexic-row-block";
+        qBlock.innerHTML = "<div class=\"lexic-row-header\"><span class=\"lexic-row-badge lexic-row-badge--quiz\">Quizzes</span><span class=\"lexic-row-count\">" + quizzes.length + " quizzes</span></div>";
+        const qWrap = document.createElement("div");
+        qWrap.className = "lexic-carousel-wrap";
+        const qTrack = document.createElement("div");
+        qTrack.className = "gallery lexic-carousel-track";
+
+        quizzes.forEach((item) => {
+          const card = document.createElement("div");
+          card.className = "card lexic-quiz-card";
+          const chip = document.createElement("span");
+          chip.className = "lexic-quiz-chip";
+          chip.textContent = "Quiz";
+          card.appendChild(chip);
+
+          try {
+            const lockRaw = localStorage.getItem(item.id + "QuizLockState");
+            const lockObj = lockRaw ? JSON.parse(lockRaw) : null;
+            if (lockObj && Number(lockObj.expiresAt) > Date.now()) {
+              const lock = document.createElement("span");
+              lock.className = "lexic-quiz-lock";
+              lock.textContent = "24h";
+              card.appendChild(lock);
+            }
+          } catch (_) {}
+
+          const a = document.createElement("a");
+          a.href = "./" + item.id + ".html?v=2";
+          a.setAttribute("aria-label", "Abrir quiz de léxico: " + item.title);
+          a.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            openLexicQuiz(item.id);
+          });
+
+          if (item.img) {
+            const img = document.createElement("img");
+            img.src = item.img;
+            img.alt = item.title;
+            img.loading = "lazy";
+            a.appendChild(img);
+          }
+          const h1 = document.createElement("h1");
+          h1.textContent = item.title;
+          a.appendChild(h1);
+          card.appendChild(a);
+          qTrack.appendChild(card);
+        });
+
+        qWrap.appendChild(qTrack);
+        qBlock.appendChild(qWrap);
+        container.appendChild(qBlock);
+        attachCarouselControls(qWrap, qTrack, false);
+      }
+    });
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initLexicCarousels);
+  } else {
+    initLexicCarousels();
+  }
+})();
+</script>
 </body>
 
 </html>

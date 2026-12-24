@@ -1645,6 +1645,9 @@
             gap: 8px;
             margin: 0 auto 4px;
         }
+        .unit-subcontent[id$="-lexico"] .dialog-points-toolbar {
+            margin: 2px auto 12px;
+        }
 
         .dialog-points-summary {
             display: flex;
@@ -2297,35 +2300,46 @@
 
         /* Contraste de píldoras solo sobre la portada morada de Gramática */
         .gram-topic-card .card-result-badge,
-        .gram-topic-card .card-lock-timer {
+        .gram-topic-card .card-lock-timer,
+        .lexic-row-block--quiz .card .card-result-badge,
+        .lexic-row-block--quiz .card .card-lock-timer {
             border: 1px solid rgba(255, 255, 255, 0.55);
             box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.28) !important;
         }
-        .gram-topic-card .gram-topic-cover svg {
+        .gram-topic-card .gram-topic-cover svg,
+        .lexic-row-block--quiz .lexic-topic-cover svg {
             transition: transform 0.25s ease;
         }
         .gram-topic-card:has(.card-result-badge) .gram-topic-cover svg {
             transform: translate(-24px, 12px) scale(0.88);
         }
+        .lexic-row-block--quiz .card:has(.card-result-badge) .lexic-topic-cover svg {
+            transform: translate(-14px, 8px) scale(0.88);
+        }
 
-        .gram-topic-card .card-result-badge.card-points-badge {
+        .gram-topic-card .card-result-badge.card-points-badge,
+        .lexic-row-block--quiz .card .card-result-badge.card-points-badge {
             background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%) !important;
             box-shadow: 0 4px 14px rgba(15, 23, 42, 0.38), inset 0 1px 1px rgba(255, 255, 255, 0.22) !important;
         }
 
-        .gram-topic-card .card-result-badge.card-points-badge.card-points-perfect {
+        .gram-topic-card .card-result-badge.card-points-badge.card-points-perfect,
+        .lexic-row-block--quiz .card .card-result-badge.card-points-badge.card-points-perfect {
             background: linear-gradient(135deg, #16a34a 0%, #15803d 100%) !important;
         }
 
-        .gram-topic-card .card-result-badge.state-strong {
+        .gram-topic-card .card-result-badge.state-strong,
+        .lexic-row-block--quiz .card .card-result-badge.state-strong {
             background: linear-gradient(150deg, #38bdf8 0%, #0284c7 100%) !important;
         }
 
-        .gram-topic-card .card-result-badge.state-weak {
+        .gram-topic-card .card-result-badge.state-weak,
+        .lexic-row-block--quiz .card .card-result-badge.state-weak {
             background: linear-gradient(150deg, #fb923c 0%, #ea580c 100%) !important;
         }
 
-        .gram-topic-card .card-result-badge.state-none {
+        .gram-topic-card .card-result-badge.state-none,
+        .lexic-row-block--quiz .card .card-result-badge.state-none {
             background: linear-gradient(150deg, #ef4444 0%, #b91c1c 100%) !important;
         }
 
@@ -2844,7 +2858,7 @@
                 <i class="fas fa-user" aria-hidden="true"></i>
                 <span id="studentNameText"></span>
                 <span id="studentSurnameInitials" class="student-name-initials"></span>
-                <span id="studentGrandTotalPill" class="student-grand-total" title="Puntos totales (Diálogos + Audios)">
+                <span id="studentGrandTotalPill" class="student-grand-total" title="Puntos totales (Diálogos + Audios + Gramática + Léxico)">
                     <i class="fas fa-trophy" aria-hidden="true"></i>
                     <span id="studentGrandTotalValue">0</span>
                 </span>
@@ -8330,7 +8344,12 @@
                 button.addEventListener('click', function () {
                     playClick();
                     triggerAccessCheck();
-                    if (button.classList.contains('dialogos') || button.classList.contains('audios')) {
+                    if (
+                        button.classList.contains('dialogos') ||
+                        button.classList.contains('audios') ||
+                        button.classList.contains('gramatica') ||
+                        button.classList.contains('lexico')
+                    ) {
                         reconcileDialogResultsFromSheet({ force: true });
                     }
                     const unitContent = button.closest('.unit-content');
@@ -9647,7 +9666,7 @@
                 return Promise.resolve(false);
             }
 
-            const unitNumber = /^(?:conjuga|auditiva)?u(\d+)[tvd]\d+$/i.exec(activityId)?.[1];
+            const unitNumber = /^(?:conjuga|auditiva|lexic)?u(\d+)[tvdl]\d+$/i.exec(activityId)?.[1];
             const config = dialogConfigs.find(({ id }) => id === activityId);
             const card = config
                 ? document.querySelector(`[data-card-id="${config.cardId}"]`)
@@ -10208,10 +10227,20 @@
         });
         window.refreshLexicBadges = () => {
             dialogConfigs.forEach(({ id }) => {
-                if (/^lexicu\d+l\d+$/i.test(id) && typeof activityRenderers[id] === 'function') {
-                    activityRenderers[id]();
+                if (/^lexicu\d+l\d+$/i.test(id)) {
+                    activityRenderers[id]?.renderBadge?.();
                 }
             });
+            updateDialogPointsSummaries();
+        };
+        window.reconcileDialogResultsNow = () => {
+            const identity = readCurrentDialogIdentity();
+            if (identity) {
+                lastDialogResultsReconciliationAt.delete(identity.key);
+            }
+            activityConfigs.forEach(({ id }) => activityRenderers[id]?.renderBadge?.());
+            updateDialogPointsSummaries();
+            return reconcileDialogResultsFromSheet({ force: true });
         };
 
         const dialogPointsSummaryElements = new Map();
@@ -10300,7 +10329,7 @@
             const headingRow = document.createElement('tr');
             [
                 { label: 'Usuario', icon: 'fa-person' },
-                { label: scope === 'audio' ? 'Audios completados' : (scope === 'conjuga' ? 'Verbos completados' : 'Temas completados'), icon: scope === 'audio' ? 'fa-headphones' : (scope === 'conjuga' ? 'fa-spell-check' : 'fa-book-open') },
+                { label: scope === 'audio' ? 'Audios completados' : (scope === 'conjuga' ? 'Verbos completados' : (scope === 'lexico' ? 'Quizzes completados' : 'Temas completados')), icon: scope === 'audio' ? 'fa-headphones' : (scope === 'conjuga' ? 'fa-spell-check' : (scope === 'lexico' ? 'fa-spell-check' : 'fa-book-open')) },
                 { label: 'Reintentos adicionales', icon: 'fa-bolt' },
                 { label: 'Puntos totales', text: 'pts' }
             ].forEach(({ label, icon, text }) => {
@@ -10437,10 +10466,11 @@
         const updateDialogPointsSummaries = () => {
             dialogConfigs.forEach(({ id, cardId }) => {
                 const card = document.querySelector(`[data-card-id="${cardId}"]`);
-                const section = card?.closest('.unit-subcontent[id$="-dialogos"], .unit-subcontent[id$="-audios"], .unit-subcontent[id$="-gramatica"]');
+                const section = card?.closest('.unit-subcontent[id$="-dialogos"], .unit-subcontent[id$="-audios"], .unit-subcontent[id$="-gramatica"], .unit-subcontent[id$="-lexico"]');
                 const isAudioSection = Boolean(section?.id?.endsWith('-audios'));
                 const isGramSection = Boolean(section?.id?.endsWith('-gramatica'));
-                const sectionScope = isAudioSection ? 'audio' : (isGramSection ? 'conjuga' : 'dialog');
+                const isLexicSection = Boolean(section?.id?.endsWith('-lexico'));
+                const sectionScope = isAudioSection ? 'audio' : (isGramSection ? 'conjuga' : (isLexicSection ? 'lexico' : 'dialog'));
                 if (!section) return;
 
                 let elements = dialogPointsSummaryElements.get(section);
@@ -10480,7 +10510,7 @@
                     const usersButton = document.createElement('button');
                     usersButton.type = 'button';
                     usersButton.className = 'dialog-users-button';
-                    usersButton.setAttribute('aria-label', isAudioSection ? 'Ver clasificación de audición' : (isGramSection ? 'Ver clasificación de gramática' : 'Ver usuarios, intentos y puntos de todos los temas'));
+                    usersButton.setAttribute('aria-label', isAudioSection ? 'Ver clasificación de audición' : (isGramSection ? 'Ver clasificación de gramática' : (isLexicSection ? 'Ver clasificación de léxico' : 'Ver usuarios, intentos y puntos de todos los temas')));
                     const usersIcon = document.createElement('i');
                     usersIcon.className = 'fas fa-users';
                     usersIcon.setAttribute('aria-hidden', 'true');
@@ -10491,9 +10521,11 @@
                     usersButton.appendChild(usersLabel);
                     usersButton.addEventListener('click', () => handleDialogUsersClick(usersButton, sectionScope));
                     toolbar.append(summary, usersButton);
-                    const gallery = section.querySelector('.gallery');
-                    if (!gallery) return;
-                    section.insertBefore(toolbar, gallery);
+                    const directInsertBefore = isLexicSection
+                        ? section.querySelector(':scope > .lexic-row-block--quiz') || section.firstElementChild
+                        : section.querySelector(':scope > .gallery');
+                    if (!directInsertBefore) return;
+                    section.insertBefore(toolbar, directInsertBefore);
                     elements = { toolbar, summary };
                     dialogPointsSummaryElements.set(section, elements);
                 }
@@ -10518,7 +10550,7 @@
                     }
                 }, 0);
                 elements.summary.querySelector('.dialog-points-count').textContent = String(earnedPoints);
-                elements.summary.setAttribute('aria-label', isAudioSection ? `Puntos de las audiciones de esta unidad: ${earnedPoints} pts` : (isGramSection ? `Puntos de gramática de esta unidad: ${earnedPoints} pts` : `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`));
+                elements.summary.setAttribute('aria-label', isAudioSection ? `Puntos de las audiciones de esta unidad: ${earnedPoints} pts` : (isGramSection ? `Puntos de gramática de esta unidad: ${earnedPoints} pts` : (isLexicSection ? `Puntos de léxico de esta unidad: ${earnedPoints} pts` : `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`)));
             });
 
             const grandTotalEl = document.getElementById('studentGrandTotalValue');
@@ -12142,6 +12174,9 @@
                     if (typeof window.cleanupSafeSiteStorage === 'function') {
                         window.cleanupSafeSiteStorage();
                     }
+                    if (typeof window.reconcileDialogResultsNow === 'function') {
+                        window.reconcileDialogResultsNow();
+                    }
                 } catch (err) {
                     console.warn('No se pudo liberar el espacio temporal del sitio.', err);
                 }
@@ -12429,19 +12464,6 @@
 }
 .lexic-row-block--quiz .lexic-carousel-track > .card h1 {
   background: linear-gradient(135deg, #9f1239 0%, #e11d48 100%) !important;
-}
-.lexic-quiz-lock {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 3;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.8);
-  color: #fff;
-  font-size: 0.68rem;
-  font-weight: 600;
-  pointer-events: none;
 }
 .lexic-nav-btn {
   display: none;

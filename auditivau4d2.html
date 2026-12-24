@@ -2902,8 +2902,83 @@
         successSound.preload = 'auto';
         const failSound = new Audio('https://fawzinoo.github.io/audios/fallo.mp3');
         failSound.preload = 'auto';
-        const dialogAudio = new Audio('https://fawzinoo.github.io/audios/dialu4d2.mp3?v=2');
-        dialogAudio.preload = 'auto';
+        const DIALOG_AUDIO_URL = 'https://fawzinoo.github.io/audios/dialu4d2.mp3?v=2';
+        const dialogAudio = new Audio();
+        dialogAudio.preload = 'none';
+        const BLOB_IDLE_RELEASE_MS = 10000;
+        let dialogAudioBlobUrl = null;
+        let dialogAudioBlobPromise = null;
+        let dialogAudioBlobIdleTimer = null;
+        let lastBlobResumeTime = 0;
+        const clearBlobIdleTimer = () => {
+            if (dialogAudioBlobIdleTimer) {
+                clearTimeout(dialogAudioBlobIdleTimer);
+                dialogAudioBlobIdleTimer = null;
+            }
+        };
+        const releaseDialogAudioBlob = ({ preserveTime = false } = {}) => {
+            clearBlobIdleTimer();
+            if (preserveTime && Number.isFinite(dialogAudio.currentTime) && dialogAudio.currentTime > 0.5) {
+                lastBlobResumeTime = dialogAudio.currentTime;
+            }
+            if (!dialogAudioBlobUrl) return;
+            const urlToRevoke = dialogAudioBlobUrl;
+            dialogAudioBlobUrl = null;
+            try { dialogAudio.pause(); } catch (_) {}
+            try { dialogAudio.removeAttribute('src'); dialogAudio.load(); } catch (_) {}
+            try { URL.revokeObjectURL(urlToRevoke); } catch (_) {}
+        };
+        const scheduleDialogAudioBlobRelease = () => {
+            clearBlobIdleTimer();
+            if (!dialogAudioBlobUrl) return;
+            dialogAudioBlobIdleTimer = window.setTimeout(() => {
+                dialogAudioBlobIdleTimer = null;
+                if (dialogAudio.paused) releaseDialogAudioBlob({ preserveTime: true });
+            }, BLOB_IDLE_RELEASE_MS);
+        };
+        const ensureDialogAudioBlob = async () => {
+            clearBlobIdleTimer();
+            if (dialogAudioBlobUrl) return dialogAudioBlobUrl;
+            if (dialogAudioBlobPromise) return dialogAudioBlobPromise;
+            const savedRate = dialogAudio.playbackRate || 1;
+            const savedVolume = Number.isFinite(dialogAudio.volume) ? dialogAudio.volume : 1;
+            const savedMuted = Boolean(dialogAudio.muted);
+            const fallbackSavedTime = (typeof savedPlayerState !== 'undefined' && typeof savedAudioLastAction !== 'undefined' && savedAudioLastAction !== 'ended' && Number(savedPlayerState?.currentTime) > 0.5) ? Number(savedPlayerState.currentTime) : 0;
+            const targetTime = lastBlobResumeTime > 0.5 ? lastBlobResumeTime : fallbackSavedTime;
+            dialogAudioBlobPromise = (async () => {
+                let res;
+                try {
+                    res = await fetch(DIALOG_AUDIO_URL, { mode: 'cors', cache: 'no-store' });
+                } catch (_) {
+                    throw new Error('Comprueba tu conexión e inténtalo de nuevo.');
+                }
+                if (!res.ok) throw new Error('No se pudo descargar el audio. Inténtalo de nuevo.');
+                const blob = await res.blob();
+                const nextUrl = URL.createObjectURL(blob);
+                dialogAudioBlobUrl = nextUrl;
+                dialogAudio.src = nextUrl;
+                dialogAudio.volume = savedVolume;
+                dialogAudio.muted = savedMuted;
+                dialogAudio.playbackRate = savedRate;
+                await new Promise((resolve) => {
+                    const done = () => {
+                        dialogAudio.playbackRate = savedRate;
+                        if (targetTime > 0.5 && (!Number.isFinite(dialogAudio.duration) || targetTime < dialogAudio.duration - 0.5)) {
+                            try { dialogAudio.currentTime = targetTime; } catch (_) {}
+                        }
+                        resolve();
+                    };
+                    if (dialogAudio.readyState >= 1) done();
+                    else {
+                        dialogAudio.addEventListener('loadedmetadata', done, { once: true });
+                        dialogAudio.addEventListener('error', done, { once: true });
+                    }
+                });
+                return nextUrl;
+            })().finally(() => { dialogAudioBlobPromise = null; });
+            return dialogAudioBlobPromise;
+        };
+        window.addEventListener('pagehide', () => releaseDialogAudioBlob({ preserveTime: true }));
         const audioVisualizer = document.getElementById('audio-visualizer');
         const updateAudioVisualizerProgress = () => {
             if (!audioVisualizer) return;
@@ -3360,11 +3435,22 @@
                 }
                 if (dialogAudio.paused) {
                     if (audioListenReady && activeListenId && !audioListenLocked) {
-                        const playPromise = dialogAudio.play();
-                        if (playPromise?.catch) {
-                            playPromise.catch((error) => {
-                                console.error('Safari o el navegador bloqueó la reproducción del audio.', error);
-                                setStatus('Pulsa reproducir otra vez para iniciar el audio.');
+                        const resumeNow = () => {
+                            const playPromise = dialogAudio.play();
+                            if (playPromise?.catch) {
+                                playPromise.catch((error) => {
+                                    console.error('Safari o el navegador bloqueó la reproducción del audio.', error);
+                                    setStatus('Pulsa reproducir otra vez para iniciar el audio.');
+                                });
+                            }
+                        };
+                        if (dialogAudioBlobUrl) {
+                            clearBlobIdleTimer();
+                            resumeNow();
+                        } else {
+                            setStatus('Cargando audio…');
+                            ensureDialogAudioBlob().then(resumeNow).catch((err) => {
+                                setStatus(err?.message || 'Comprueba tu conexión e inténtalo de nuevo.');
                             });
                         }
                     } else {
@@ -3499,10 +3585,20 @@
             quizRewardClose?.blur();
             if (resumeAudioAfterInstruction) {
                 resumeAudioAfterInstruction = false;
-                try {
-                    const p = dialogAudio.play();
-                    if (p?.catch) p.catch(() => {});
-                } catch (_) {}
+                const playAfterModal = () => {
+                    try {
+                        const p = dialogAudio.play();
+                        if (p?.catch) p.catch(() => {});
+                    } catch (_) {}
+                };
+                if (dialogAudioBlobUrl) {
+                    clearBlobIdleTimer();
+                    playAfterModal();
+                } else {
+                    ensureDialogAudioBlob().then(playAfterModal).catch((err) => {
+                        setStatus(err?.message || 'Comprueba tu conexión e inténtalo de nuevo.');
+                    });
+                }
             }
         };
         const showQuizListenReward = () => {
@@ -3817,6 +3913,8 @@
         const playDialogAudioWithListen = async () => {
             if (dialogAudioBtn) dialogAudioBtn.disabled = true;
             try {
+                setStatus('Cargando audio…');
+                await ensureDialogAudioBlob();
                 await startAudioListenIfNeeded();
                 const playPromise = dialogAudio.play();
                 if (playPromise?.catch) {
@@ -3923,6 +4021,7 @@
         }
 
         dialogAudio.addEventListener('play', () => {
+            clearBlobIdleTimer();
             if (!dialogSpeedLocked) {
                 dialogSpeedLocked = true;
                 dialogAudioSpeedButtons.forEach((btn) => { btn.disabled = true; });
@@ -3938,6 +4037,10 @@
         dialogAudio.addEventListener('durationchange', updateAudioVisualizerProgress);
         dialogAudio.addEventListener('seeked', updateAudioVisualizerProgress);
         dialogAudio.addEventListener('pause', () => {
+            if (!dialogAudio.ended && dialogAudioBlobUrl) {
+                if (Number.isFinite(dialogAudio.currentTime) && dialogAudio.currentTime > 0.5) lastBlobResumeTime = dialogAudio.currentTime;
+                scheduleDialogAudioBlobRelease();
+            }
             syncAudioVisualizer();
             if (suppressDialogPauseHandler) {
                 updateDialogAudioUI();
@@ -3953,6 +4056,9 @@
         });
         dialogAudio.addEventListener('ended', async () => {
             syncAudioVisualizer();
+            clearBlobIdleTimer();
+            lastBlobResumeTime = 0;
+            releaseDialogAudioBlob();
             dialogAudio.currentTime = 0;
             updateDialogAudioUI();
             clearPlayerHighlights();

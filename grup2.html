@@ -9249,18 +9249,35 @@
                 }
             };
 
+            let cachedCard = null;
             const renderBadge = () => {
                 try {
-                    const card = document.querySelector(`[data-card-id="${cardSelector}"]`);
+                    if (!cachedCard || !cachedCard.isConnected) {
+                        cachedCard = document.querySelector(`[data-card-id="${cardSelector}"]`);
+                    }
+                    const card = cachedCard;
                     if (!card) {
                         clearLockInterval();
+                        return;
+                    }
+
+                    const stored = localStorage.getItem(RESULT_KEY);
+                    const lockRaw = localStorage.getItem(LOCK_KEY);
+                    const remainingSecondsInitial = getRemainingSeconds();
+                    const attemptCount = showAttempts ? getDialogAttemptCount(videoId) : 0;
+                    const badgeSig = `${stored || ''}|${lockRaw || ''}|${remainingSecondsInitial > 0 ? 1 : 0}|${attemptCount}`;
+
+                    // Evitar destruir y recrear cientos de badges si no cambió nada
+                    if (
+                        card.dataset.badgeSig === badgeSig &&
+                        (remainingSecondsInitial <= 0 || lockCountdownInterval)
+                    ) {
                         return;
                     }
 
                     clearLockInterval();
                     card.querySelectorAll('.card-result-cluster').forEach((el) => el.remove());
 
-                    const stored = localStorage.getItem(RESULT_KEY);
                     let data = null;
                     if (stored) {
                         try {
@@ -9270,9 +9287,7 @@
                         }
                     }
 
-                    const remainingSecondsInitial = getRemainingSeconds();
-                    const attemptCount = showAttempts ? getDialogAttemptCount(videoId) : 0;
-
+                    card.dataset.badgeSig = badgeSig;
                     if (!data && !remainingSecondsInitial && !attemptCount) {
                         return;
                     }
@@ -10626,17 +10641,36 @@
             }
         };
 
-        // Renderizado completo de badges (por Safari / bfcache conviene forzar en focus/pageshow)
-        const renderAllBadges = () => {
-            cleanupOldActivityData();
+        // Renderizado completo de badges (sin bloquear al volver a la pestaña en Safari/bfcache)
+        let cleanupOldDone = false;
+        let lastRenderAllAt = 0;
+        let deferredRenderTimer = null;
+        const renderAllBadges = ({ force = false } = {}) => {
+            if (!cleanupOldDone) {
+                cleanupOldDone = true;
+                cleanupOldActivityData();
+            }
+            const now = Date.now();
+            if (!force && now - lastRenderAllAt < 1500) {
+                syncNewDialogResults();
+                return;
+            }
+            lastRenderAllAt = now;
             activityConfigs.forEach(({ id }) => activityRenderers[id].renderBadge());
             updateDialogPointsSummaries();
             syncNewDialogResults();
         };
+        const scheduleRenderAllBadges = (force = false) => {
+            if (deferredRenderTimer) clearTimeout(deferredRenderTimer);
+            deferredRenderTimer = window.setTimeout(() => {
+                deferredRenderTimer = null;
+                renderAllBadges({ force });
+            }, 120);
+        };
 
         // Event listeners globales
         const initializeResultSync = () => {
-            renderAllBadges();
+            renderAllBadges({ force: true });
         };
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', initializeResultSync, { once: true });
@@ -10659,11 +10693,11 @@
         });
 
         // Safari no dispara storage al volver atrás desde otra pestaña/iframe y usa bfcache.
-        // Re-render al recuperar foco o al pageshow (incluye bfcache).
-        window.addEventListener('focus', renderAllBadges);
+        // Diferir el re-render para que el scroll táctil responda al instante al volver.
+        window.addEventListener('focus', () => scheduleRenderAllBadges(false));
         window.addEventListener('pageshow', (event) => {
             if (event.persisted) dialogResultRequests.clear();
-            renderAllBadges();
+            scheduleRenderAllBadges(Boolean(event.persisted));
         });
         window.addEventListener('online', () => reconcileDialogResultsFromSheet({ force: true }));
         window.addEventListener('studentidentitychange', () => {
@@ -10672,7 +10706,7 @@
                 !readAuthState('dialog_server_session') ||
                 readAuthState('dialog_session_revoked') === 'true'
             ) return;
-            renderAllBadges();
+            renderAllBadges({ force: true });
             const firstName = localStorage.getItem('access_first_name') || '';
             const lastName = localStorage.getItem('access_last_name') || '';
             if (firstName.trim() && lastName.trim()) {

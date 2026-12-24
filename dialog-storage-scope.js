@@ -148,4 +148,104 @@
             return removed;
         }
     });
+
+    // Guard compartido de conexión (sin usar localStorage):
+    // bloquea la interacción durante un corte real y se quita solo al reconectar.
+    (() => {
+        const OVERLAY_ID = 'shared-offline-overlay';
+        const STYLE_ID = 'shared-offline-overlay-style';
+        let overlayEl = null;
+
+        const ensureOverlay = () => {
+            if (overlayEl && overlayEl.isConnected) return overlayEl;
+            if (!document.head || !document.body) return null;
+            if (!document.getElementById(STYLE_ID)) {
+                const style = document.createElement('style');
+                style.id = STYLE_ID;
+                style.textContent = [
+                    `#${OVERLAY_ID}{position:fixed;inset:0;z-index:2147483640;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,0.58);pointer-events:all;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}`,
+                    `#${OVERLAY_ID}.is-active{display:flex;}`,
+                    `#${OVERLAY_ID} .so-card{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:340px;width:100%;padding:24px 26px;border-radius:18px;background:#ffffff;color:#0f172a;text-align:center;box-shadow:0 18px 50px rgba(15,23,42,0.32);}`,
+                    `#${OVERLAY_ID} .so-spinner{width:40px;height:40px;border-radius:50%;border:4px solid rgba(8,56,215,0.16);border-top-color:#0838d7;border-right-color:#facc15;animation:soSpin .95s linear infinite;}`,
+                    `#${OVERLAY_ID} .so-title{font-size:17px;font-weight:700;color:#0838d7;margin:0;}`,
+                    `#${OVERLAY_ID} .so-sub{font-size:13px;line-height:1.45;color:#475569;margin:0;}`,
+                    `@keyframes soSpin{to{transform:rotate(360deg);}}`,
+                    `@media (prefers-reduced-motion:reduce){#${OVERLAY_ID} .so-spinner{animation:none;}}`
+                ].join('');
+                document.head.appendChild(style);
+            }
+            const existing = document.getElementById(OVERLAY_ID);
+            if (existing) {
+                overlayEl = existing;
+                return overlayEl;
+            }
+            const wrap = document.createElement('div');
+            wrap.id = OVERLAY_ID;
+            wrap.setAttribute('role', 'alertdialog');
+            wrap.setAttribute('aria-modal', 'true');
+            wrap.setAttribute('aria-live', 'assertive');
+            wrap.setAttribute('aria-label', 'Esperando conexión');
+            wrap.innerHTML =
+                '<div class="so-card">' +
+                '<div class="so-spinner" aria-hidden="true"></div>' +
+                '<p class="so-title">Esperando conexión…</p>' +
+                '<p class="so-sub">Tu progreso está a salvo. En cuanto vuelva internet podrás continuar.</p>' +
+                '</div>';
+            document.body.appendChild(wrap);
+            overlayEl = wrap;
+            return overlayEl;
+        };
+
+        const activeAudios = new Set();
+        const origAudioPlay = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function (...args) {
+            if (this instanceof HTMLAudioElement && !activeAudios.has(this)) {
+                activeAudios.add(this);
+                const untrack = () => activeAudios.delete(this);
+                this.addEventListener('ended', untrack, { once: true });
+                this.addEventListener('pause', untrack, { once: true });
+            }
+            return origAudioPlay.apply(this, args);
+        };
+
+        const pausePlayingAudio = () => {
+            try {
+                document.querySelectorAll('audio').forEach((el) => {
+                    if (!el.paused && !el.ended) el.pause();
+                });
+                activeAudios.forEach((el) => {
+                    try {
+                        if (!el.paused && !el.ended) el.pause();
+                    } catch (_) {}
+                });
+            } catch (_) {}
+        };
+
+        const setOfflineOverlay = (isOffline) => {
+            const el = ensureOverlay();
+            if (!el) return;
+            el.classList.toggle('is-active', Boolean(isOffline));
+            if (isOffline) pausePlayingAudio();
+        };
+
+        const blockKeysWhileOffline = (ev) => {
+            if (overlayEl && overlayEl.classList.contains('is-active')) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+        };
+
+        const initOfflineGuard = () => {
+            window.addEventListener('offline', () => setOfflineOverlay(true));
+            window.addEventListener('online', () => setOfflineOverlay(false));
+            window.addEventListener('keydown', blockKeysWhileOffline, true);
+            if (navigator.onLine === false) setOfflineOverlay(true);
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initOfflineGuard, { once: true });
+        } else {
+            initOfflineGuard();
+        }
+    })();
 })();

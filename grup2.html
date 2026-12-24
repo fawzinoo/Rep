@@ -1436,7 +1436,7 @@
             cursor: pointer;
             text-align: center;
             position: relative;
-            transition: all 0.3s ease;
+            transition: transform 0.15s ease, opacity 0.15s ease, border-color 0.2s ease;
             display: block;
             border-radius: 12px;
             box-shadow: 0 2px 8px rgba(198, 11, 30, 0.18),
@@ -8277,19 +8277,16 @@
             function playClick() {
                 try {
                     if (clickSound) {
-                        // clone so rapid clicks can overlap
-                        const s = clickSound.cloneNode(true);
-                        s.volume = 0.18;
-                        // try to play, ignore promise rejection
-                        const p = s.play();
+                        clickSound.currentTime = 0;
+                        const p = clickSound.play();
                         if (p && typeof p.then === 'function') p.catch(() => { });
                     }
                 } catch (err) {
                     // ignore
                 }
 
-                // vibration if supported (80ms)
-                try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) { }
+                // light haptic feedback on supported devices
+                try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) { }
             }
             const runGateCheck = () => {
                 try {
@@ -8308,35 +8305,18 @@
                     return;
                 }
 
-                // Disparar validación en el momento de presionar la cinta (click o táctil)
-                ['pointerdown', 'touchstart', 'mousedown'].forEach(evt => {
-                    toggle.addEventListener(evt, runGateCheck, { capture: true, passive: true });
-                });
-
                 const isActive = toggle.classList.contains('active');
                 toggle.setAttribute('aria-expanded', isActive ? 'true' : 'false');
                 content.classList.toggle('active', isActive);
 
                 toggle.addEventListener('click', function () {
-                    // Guardar la cinta activa en localStorage, eliminando la anterior
-                    localStorage.removeItem('activeUnitToggle');
-                    if (!toggle.classList.contains('active')) {
-                        localStorage.setItem('activeUnitToggle', targetId);
-                    }
-                    playClick();
-                    triggerAccessCheck();
-                    // Hacer scroll para que la cinta quede en la cabecera
-                    setTimeout(function () {
-                        toggle.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }, 80);
                     const isAlreadyActive = toggle.classList.contains('active');
-                    // Si está activa, colapsar (cerrar)
+                    // Actualizar UI inmediatamente en el primer fotograma
                     if (isAlreadyActive) {
                         toggle.classList.remove('active');
                         toggle.setAttribute('aria-expanded', 'false');
                         content.classList.remove('active');
                     } else {
-                        // Cerrar todas las unidades y desactivar todas las cintas
                         unitToggles.forEach(function (otherToggle) {
                             const otherTargetId = otherToggle.getAttribute('data-target');
                             const otherContent = document.getElementById(otherTargetId);
@@ -8346,34 +8326,44 @@
                             otherToggle.classList.remove('active');
                             otherToggle.setAttribute('aria-expanded', 'false');
                         });
-                        // Abrir solo la seleccionada
                         content.classList.add('active');
                         toggle.classList.add('active');
                         toggle.setAttribute('aria-expanded', 'true');
-                        // Si el usuario solo abrió la unidad (no pulsó una subtaba),
-                        // recordar cuál subtaba está activa dentro de esta unidad (o la primera)
-                        // para que al recargar se restaure la misma pestaña.
+                    }
+                    playClick();
+                    // Trabajo secundario diferido para no frenar el toque
+                    window.requestAnimationFrame(function () {
                         try {
-                            const unitIdSave = content && content.id ? content.id : null;
-                            const activeSubInUnit = content.querySelector('.unit-subtoggle.active') || content.querySelector('.unit-subtoggle');
-                            if (activeSubInUnit) {
-                                const subTargetId = activeSubInUnit.getAttribute('data-target');
-                                try { localStorage.setItem('activeSubTab', subTargetId); } catch (e) { }
-
-                                // Guardar también el scroll de la cinta para esta unidad
-                                try {
-                                    const sc = findScrollContainer(activeSubInUnit) || (content && content.querySelector('.unit-subnav')) || activeSubInUnit.parentElement;
-                                    if (sc) {
-                                        const desired = calcScrollForLeftEdge(sc, activeSubInUnit);
-                                        try { sc.scrollTo({ left: desired, behavior: 'auto' }); } catch (e) { sc.scrollLeft = desired; }
-                                        if (unitIdSave) {
-                                            try { localStorage.setItem('subnavScroll_' + unitIdSave, String(desired)); } catch (e) { }
-                                        }
-                                    }
-                                } catch (e) { /* ignore scroll save errors */ }
+                            localStorage.removeItem('activeUnitToggle');
+                            if (!isAlreadyActive) {
+                                localStorage.setItem('activeUnitToggle', targetId);
                             }
                         } catch (e) { /* ignore */ }
-                    }
+                        triggerAccessCheck();
+                        if (!isAlreadyActive) {
+                            try {
+                                const unitIdSave = content && content.id ? content.id : null;
+                                const activeSubInUnit = content.querySelector('.unit-subtoggle.active') || content.querySelector('.unit-subtoggle');
+                                if (activeSubInUnit) {
+                                    const subTargetId = activeSubInUnit.getAttribute('data-target');
+                                    try { localStorage.setItem('activeSubTab', subTargetId); } catch (e) { }
+                                    try {
+                                        const sc = findScrollContainer(activeSubInUnit) || (content && content.querySelector('.unit-subnav')) || activeSubInUnit.parentElement;
+                                        if (sc) {
+                                            const desired = calcScrollForLeftEdge(sc, activeSubInUnit);
+                                            try { sc.scrollTo({ left: desired, behavior: 'auto' }); } catch (e) { sc.scrollLeft = desired; }
+                                            if (unitIdSave) {
+                                                try { localStorage.setItem('subnavScroll_' + unitIdSave, String(desired)); } catch (e) { }
+                                            }
+                                        }
+                                    } catch (e) { /* ignore scroll save errors */ }
+                                }
+                            } catch (e) { /* ignore */ }
+                            setTimeout(function () {
+                                toggle.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }, 60);
+                        }
+                    });
                 });
             });
 
@@ -8389,21 +8379,12 @@
                 }
 
                 button.addEventListener('click', function () {
-                    playClick();
-                    triggerAccessCheck();
-                    if (
-                        button.classList.contains('dialogos') ||
-                        button.classList.contains('audios') ||
-                        button.classList.contains('gramatica') ||
-                        button.classList.contains('lexico')
-                    ) {
-                        reconcileDialogResultsFromSheet({ force: true });
-                    }
                     const unitContent = button.closest('.unit-content');
                     if (!unitContent) {
                         return;
                     }
 
+                    // Cambiar pestaña al instante antes de tareas secundarias
                     unitContent.querySelectorAll('.unit-subtoggle').forEach(function (groupButton) {
                         const groupTargetId = groupButton.getAttribute('data-target');
                         const groupTarget = document.getElementById(groupTargetId);
@@ -8420,6 +8401,19 @@
                     if (target) {
                         target.classList.add('active');
                     }
+
+                    playClick();
+                    window.requestAnimationFrame(function () {
+                        triggerAccessCheck();
+                        if (
+                            button.classList.contains('dialogos') ||
+                            button.classList.contains('audios') ||
+                            button.classList.contains('gramatica') ||
+                            button.classList.contains('lexico')
+                        ) {
+                            syncNewDialogResults();
+                        }
+                    });
 
                     // Guardar la pestaña activa en localStorage
                     localStorage.setItem('activeSubTab', targetId);
@@ -9334,6 +9328,7 @@
                         cluster.insertBefore(timerEl, cluster.firstChild);
 
                         const updateTimer = () => {
+                            if (document.hidden) return true;
                             const seconds = getRemainingSeconds();
                             if (!Number.isFinite(seconds) || seconds <= 0) {
                                 timerEl.remove();
@@ -9343,7 +9338,10 @@
                                 clearLockInterval();
                                 return false;
                             }
-                            timerEl.textContent = formatCountdown(seconds);
+                            const nextText = formatCountdown(seconds);
+                            if (timerEl.textContent !== nextText) {
+                                timerEl.textContent = nextText;
+                            }
                             timerEl.classList.toggle('urgent', seconds <= 10);
                             return true;
                         };
@@ -10510,15 +10508,47 @@
             }
         };
 
+        const dialogSectionCache = new Map();
+        const getResultTotalPts = (actId, res) => {
+            const base = Number.isFinite(res?.correct) ? Math.max(0, res.correct) : 0;
+            const isAudioAct = String(actId || '').toLowerCase().startsWith('auditiva');
+            const lc = Number(res?.listenCount);
+            const bonus = isAudioAct ? (lc === 1 ? 2 : (lc === 2 ? 1 : 0)) : 0;
+            const penalty = isAudioAct && Number.isFinite(res?.speedPenalty) ? Math.max(0, res.speedPenalty) : 0;
+            return Math.max(0, base + bonus - penalty);
+        };
+        const SECTION_SELECTOR = '.unit-subcontent[id$="-dialogos"], .unit-subcontent[id$="-audios"], .unit-subcontent[id$="-gramatica"], .unit-subcontent[id$="-lexico"]';
+
         const updateDialogPointsSummaries = () => {
-            dialogConfigs.forEach(({ id, cardId }) => {
-                const card = document.querySelector(`[data-card-id="${cardId}"]`);
-                const section = card?.closest('.unit-subcontent[id$="-dialogos"], .unit-subcontent[id$="-audios"], .unit-subcontent[id$="-gramatica"], .unit-subcontent[id$="-lexico"]');
-                const isAudioSection = Boolean(section?.id?.endsWith('-audios'));
-                const isGramSection = Boolean(section?.id?.endsWith('-gramatica'));
-                const isLexicSection = Boolean(section?.id?.endsWith('-lexico'));
+            // Un solo pase O(N) en vez de O(N^2): evita 53,824 querySelector en móvil
+            const pointsBySection = new Map();
+            let grandTotal = 0;
+
+            for (let i = 0; i < dialogConfigs.length; i += 1) {
+                const { id: activityId, cardId } = dialogConfigs[i];
+                let pts = 0;
+                try {
+                    const raw = localStorage.getItem(`${activityId}LastResult`);
+                    if (raw) pts = getResultTotalPts(activityId, JSON.parse(raw));
+                } catch (_) { }
+                grandTotal += pts;
+
+                let section = dialogSectionCache.get(cardId);
+                if (!section || !section.isConnected) {
+                    const card = document.querySelector(`[data-card-id="${cardId}"]`);
+                    section = card?.closest(SECTION_SELECTOR) || null;
+                    if (section) dialogSectionCache.set(cardId, section);
+                    else dialogSectionCache.delete(cardId);
+                }
+                if (!section) continue;
+                pointsBySection.set(section, (pointsBySection.get(section) || 0) + pts);
+            }
+
+            pointsBySection.forEach((earnedPoints, section) => {
+                const isAudioSection = section.id.endsWith('-audios');
+                const isGramSection = section.id.endsWith('-gramatica');
+                const isLexicSection = section.id.endsWith('-lexico');
                 const sectionScope = isAudioSection ? 'audio' : (isGramSection ? 'conjuga' : (isLexicSection ? 'lexico' : 'dialog'));
-                if (!section) return;
 
                 let elements = dialogPointsSummaryElements.get(section);
                 if (!elements) {
@@ -10573,49 +10603,23 @@
                         : section.querySelector(':scope > .gallery');
                     if (!directInsertBefore) return;
                     section.insertBefore(toolbar, directInsertBefore);
-                    elements = { toolbar, summary };
+                    elements = { toolbar, summary, pointsCount };
                     dialogPointsSummaryElements.set(section, elements);
                 }
 
-                const sectionConfigs = dialogConfigs.filter(({ cardId: sectionCardId }) =>
-                    document.querySelector(`[data-card-id="${sectionCardId}"]`)?.closest('.unit-subcontent') === section
-                );
-                const getResultTotalPts = (actId, res) => {
-                    const base = Number.isFinite(res?.correct) ? Math.max(0, res.correct) : 0;
-                    const isAudioAct = String(actId || '').toLowerCase().startsWith('auditiva');
-                    const lc = Number(res?.listenCount);
-                    const bonus = isAudioAct ? (lc === 1 ? 2 : (lc === 2 ? 1 : 0)) : 0;
-                    const penalty = isAudioAct && Number.isFinite(res?.speedPenalty) ? Math.max(0, res.speedPenalty) : 0;
-                    return Math.max(0, base + bonus - penalty);
-                };
-                const earnedPoints = sectionConfigs.reduce((total, { id: activityId }) => {
-                    try {
-                        const result = JSON.parse(localStorage.getItem(`${activityId}LastResult`) || 'null');
-                        return total + getResultTotalPts(activityId, result);
-                    } catch (_) {
-                        return total;
-                    }
-                }, 0);
-                elements.summary.querySelector('.dialog-points-count').textContent = String(earnedPoints);
-                elements.summary.setAttribute('aria-label', isAudioSection ? `Puntos de las audiciones de esta unidad: ${earnedPoints} pts` : (isGramSection ? `Puntos de gramática de esta unidad: ${earnedPoints} pts` : (isLexicSection ? `Puntos de léxico de esta unidad: ${earnedPoints} pts` : `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`)));
+                const nextText = String(earnedPoints);
+                if (elements.pointsCount.textContent !== nextText) {
+                    elements.pointsCount.textContent = nextText;
+                    elements.summary.setAttribute('aria-label', isAudioSection ? `Puntos de las audiciones de esta unidad: ${earnedPoints} pts` : (isGramSection ? `Puntos de gramática de esta unidad: ${earnedPoints} pts` : (isLexicSection ? `Puntos de léxico de esta unidad: ${earnedPoints} pts` : `Puntos de los diálogos de esta unidad: ${earnedPoints} pts`)));
+                }
             });
 
             const grandTotalEl = document.getElementById('studentGrandTotalValue');
             if (grandTotalEl) {
-                const grandTotal = dialogConfigs.reduce((total, { id: activityId }) => {
-                    try {
-                        const result = JSON.parse(localStorage.getItem(`${activityId}LastResult`) || 'null');
-                        const base = Number.isFinite(result?.correct) ? Math.max(0, result.correct) : 0;
-                        const isAudioAct = String(activityId || '').toLowerCase().startsWith('auditiva');
-                        const lc = Number(result?.listenCount);
-                        const bonus = isAudioAct ? (lc === 1 ? 2 : (lc === 2 ? 1 : 0)) : 0;
-                        const penalty = isAudioAct && Number.isFinite(result?.speedPenalty) ? Math.max(0, result.speedPenalty) : 0;
-                        return total + Math.max(0, base + bonus - penalty);
-                    } catch (_) {
-                        return total;
-                    }
-                }, 0);
-                grandTotalEl.textContent = String(grandTotal);
+                const nextGrand = String(grandTotal);
+                if (grandTotalEl.textContent !== nextGrand) {
+                    grandTotalEl.textContent = nextGrand;
+                }
             }
         };
 
@@ -12277,9 +12281,19 @@
     </script>
 
 <style id="lexic-carousel-style">
-.unit-subtoggle {
+button,
+.unit-toggle,
+.unit-subtoggle,
+.dialog-users-button,
+.header-storage-cleanup,
+.header-whatsapp,
+.lexic-hdr-arrow,
+.lexic-nav-btn,
+.card a {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+.unit-subtoggle {
   user-select: none;
   -webkit-user-select: none;
 }

@@ -88,12 +88,20 @@
                 clearOriginStorageExcept(keepKeys) {
                     const storage = window.localStorage;
                     const keep = new Set(Array.isArray(keepKeys) ? keepKeys : []);
+                    const now = Date.now();
                     let removedItems = 0;
                     let estimatedBytes = 0;
                     for (let index = storage.length - 1; index >= 0; index -= 1) {
                         const key = originalKey.call(storage, index);
                         if (!key || keep.has(key)) continue;
                         const value = originalGetItem.call(storage, key) || '';
+                        // Conservar bloqueos de 24h aún activos para no perderlos sin conexión
+                        if (key.includes('QuizLockState')) {
+                            try {
+                                const parsed = JSON.parse(value);
+                                if (parsed && Number(parsed.expiresAt) > now) continue;
+                            } catch (_) { }
+                        }
                         estimatedBytes += (key.length + value.length) * 2;
                         originalRemoveItem.call(storage, key);
                         removedItems += 1;
@@ -12256,24 +12264,39 @@
                 sound.currentTime = 0;
                 sound.play().catch(() => {});
             });
-            btn.addEventListener('click', () => {
+            btn.addEventListener('click', async () => {
                 btn.disabled = true;
-                try {
-                    if (typeof window.cleanupSafeSiteStorage === 'function') {
-                        window.cleanupSafeSiteStorage();
-                    }
-                    if (typeof window.reconcileDialogResultsNow === 'function') {
-                        window.reconcileDialogResultsNow();
-                    }
-                } catch (err) {
-                    console.warn('No se pudo liberar el espacio temporal del sitio.', err);
+                const overlay = document.getElementById('presence-loading-overlay');
+                const overlayLabel = overlay?.querySelector('.presence-loading-message span');
+                const prevOverlayText = overlayLabel ? overlayLabel.textContent : '';
+                if (overlay) {
+                    if (overlayLabel) overlayLabel.textContent = 'Actualizando…';
+                    overlay.setAttribute('aria-label', 'Actualizando…');
+                    overlay.classList.add('active');
                 }
                 btn.dataset.soundPending = 'true';
                 btn.classList.remove('is-cleaned', 'is-cleaning');
                 if (btn._cleanedResetTimer) clearTimeout(btn._cleanedResetTimer);
                 void btn.offsetWidth;
                 btn.classList.add('is-cleaning');
-                window.setTimeout(() => {
+                try {
+                    if (typeof window.cleanupSafeSiteStorage === 'function') {
+                        window.cleanupSafeSiteStorage();
+                    }
+                    if (typeof window.reconcileDialogResultsNow === 'function') {
+                        await Promise.race([
+                            Promise.resolve(window.reconcileDialogResultsNow()),
+                            new Promise((resolve) => window.setTimeout(resolve, 10000))
+                        ]);
+                    }
+                } catch (err) {
+                    console.warn('No se pudo liberar el espacio temporal del sitio.', err);
+                } finally {
+                    if (overlay) {
+                        overlay.classList.remove('active');
+                        if (overlayLabel) overlayLabel.textContent = prevOverlayText || 'Cargando contenido…';
+                        overlay.setAttribute('aria-label', 'Cargando lista');
+                    }
                     btn.classList.remove('is-cleaning');
                     btn.classList.add('is-cleaned');
                     btn.disabled = false;
@@ -12281,7 +12304,7 @@
                         btn.classList.remove('is-cleaned');
                         btn._cleanedResetTimer = null;
                     }, 2000);
-                }, 850);
+                }
             });
         })();
     </script>

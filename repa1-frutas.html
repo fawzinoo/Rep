@@ -2850,6 +2850,9 @@
         <h2>¡Repaso completado!</h2>
         <p id="done-summary" hidden>Has repasado todas las tarjetas.</p>
         <div class="repa-done-actions">
+          <button type="button" class="repa-btn repa-cta-blue" id="done-go-pending" hidden>
+            <i class="fas fa-clone" aria-hidden="true"></i> Ir a pendientes
+          </button>
           <button type="button" class="repa-btn repa-cta-blue" id="done-restart">
             <i class="fas fa-redo" aria-hidden="true"></i> Repasar otra vez
           </button>
@@ -3399,6 +3402,61 @@
       };
 
       let sheetSyncTimer = null;
+      const isSessionRevokedResponse = (data) => {
+        if (!data || data.ok) return false;
+        const msg = String(data.error || data.reason || data.code || data.message || '').toLowerCase();
+        return msg.includes('revok') || msg.includes('session_invalid') || msg.includes('otra sesi') || msg.includes('otro dispositivo');
+      };
+      let kickingOut = false;
+      const kickOutSession = () => {
+        if (kickingOut) return;
+        kickingOut = true;
+        try {
+          const session = readActiveSession();
+          if (session && META.endpoint) {
+            fetch(META.endpoint, {
+              method: 'POST',
+              mode: 'cors',
+              keepalive: true,
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: JSON.stringify({
+                eventType: 'saveRepasoProgress',
+                firstName: session.firstName,
+                lastName: session.lastName,
+                sessionToken: session.sessionToken,
+                activityId: META.activityId,
+                unit: META.unit,
+                topic: META.topic,
+                total: ITEMS.length,
+                seenCount: state.seenIds.length,
+                status: state.status,
+                completedCount: state.completedCount,
+                timeSpentSec: state.timeSpentSec,
+                audioPlays: state.audioPlays,
+                firstVisitAt: state.firstVisitAt,
+                lastVisitAt: state.lastVisitAt || new Date().toISOString(),
+                progress: {
+                  seenIds: state.seenIds,
+                  knownIds: state.knownIds,
+                  hardIds: state.hardIds,
+                  carriedHardIds: state.carriedHardIds,
+                  orderIds: state.orderIds,
+                  currentIndex: state.currentIndex,
+                  celebratedDone: state.celebratedDone
+                }
+              })
+            }).catch(() => {});
+          }
+        } catch (_) {}
+        try { localStorage.setItem('dialog_session_revoked', 'true'); } catch (_) {}
+        window.setTimeout(() => { window.location.replace('./grup2.html'); }, 150);
+      };
+      window.addEventListener('storage', (e) => {
+        if (e.key === 'dialog_session_revoked' && e.newValue === 'true') {
+          window.location.replace('./grup2.html');
+        }
+      });
+
       const pushRepasoToSheet = ({ keepalive = false } = {}) => {
         const session = readActiveSession();
         if (!session) {
@@ -3489,6 +3547,10 @@
           });
           const data = await res.json();
           if (!data?.ok) {
+            if (isSessionRevokedResponse(data)) {
+              kickOutSession();
+              return;
+            }
             setSyncLabel('Pendiente (local)');
             return;
           }
@@ -4411,9 +4473,27 @@
         });
       };
 
+      const doneRestartBtn = document.getElementById('done-restart');
+      const doneGoPendingBtn = document.getElementById('done-go-pending');
+      let lastHardBatchIds = [];
       const renderDoneView = () => {
         doneSummary.textContent = 'Has repasado las ' + ITEMS.length + ' tarjetas en ' + formatTime(state.timeSpentSec) + ' (' + state.audioPlays + ' escuchas).';
-        if (state.hardIds.length > 0 && filter !== 'hard') {
+        const pendingLeft = getOrderedItems().filter((it) => !state.knownIds.includes(it.id)).length;
+        if (filter === 'hard') {
+          if (doneGoPendingBtn) doneGoPendingBtn.hidden = pendingLeft === 0;
+          if (doneRestartBtn) doneRestartBtn.innerHTML = '<i class="fas fa-redo" aria-hidden="true"></i> Reiniciar todo';
+          const replayIds = state.hardIds.length > 0 ? state.hardIds : lastHardBatchIds;
+          if (replayIds.length > 0) {
+            doneReviewHard.hidden = false;
+            doneReviewHard.innerHTML = '<i class="fas fa-star" aria-hidden="true"></i> Repasar otra vez las difíciles (' + replayIds.length + ')';
+          } else {
+            doneReviewHard.hidden = true;
+          }
+          return;
+        }
+        if (doneGoPendingBtn) doneGoPendingBtn.hidden = true;
+        if (doneRestartBtn) doneRestartBtn.innerHTML = '<i class="fas fa-redo" aria-hidden="true"></i> Repasar otra vez';
+        if (state.hardIds.length > 0) {
           doneReviewHard.hidden = false;
           doneReviewHard.innerHTML = '<i class="fas fa-star" aria-hidden="true"></i> Repasar solo difíciles (' + state.hardIds.length + ')';
         } else {
@@ -4549,6 +4629,9 @@
           return;
         }
         // En Difíciles: al pasar la tarjeta, quitarla de difíciles (descuenta contador) y al final mostrar ¡Repaso completado!
+        if (!lastHardBatchIds.length && state.hardIds.length) {
+          lastHardBatchIds = [...state.hardIds];
+        }
         const currentHard = getActiveCardItem();
         if (currentHard) {
           markSeen(currentHard.id);
@@ -4900,8 +4983,12 @@
           const allPendingDone = getOrderedItems().every((it) => state.knownIds.includes(it.id));
           showingDone = allPendingDone && (nextFilter === 'pending' || state.hardIds.length === 0);
           filter = nextFilter;
-          if (nextFilter === 'hard') mode = 'list';
-          else mode = 'cards';
+          if (nextFilter === 'hard') {
+            mode = 'list';
+            if (state.hardIds.length) lastHardBatchIds = [...state.hardIds];
+          } else {
+            mode = 'cards';
+          }
           currentListPos = 0;
           isFlipped = false;
           render();
@@ -4909,6 +4996,10 @@
       });
 
       doneReviewHard.addEventListener('click', () => {
+        if (filter === 'hard' && state.hardIds.length === 0 && lastHardBatchIds.length > 0) {
+          state.hardIds = [...lastHardBatchIds];
+          saveState();
+        }
         showingDone = false;
         mode = 'list';
         filter = 'hard';
@@ -4917,6 +5008,16 @@
         render();
       });
 
+      if (doneGoPendingBtn) {
+        doneGoPendingBtn.addEventListener('click', () => {
+          showingDone = false;
+          filter = 'pending';
+          mode = 'cards';
+          currentListPos = 0;
+          isFlipped = false;
+          render();
+        });
+      }
       document.getElementById('done-restart').addEventListener('click', () => {
         clearPendingStarAdvance();
         showingDone = false;

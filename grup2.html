@@ -12597,7 +12597,9 @@ button,
 .lexic-carousel-track > .card h1 {
   position: relative !important;
   flex: 0 0 auto !important;
-  min-height: 58px !important;
+  min-height: 40px !important;
+  padding: 6px 10px !important;
+  font-size: 0.95rem !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -13018,6 +13020,122 @@ button,
     });
   });
 })();
+</script>
+<style id="repa-cover-stats-style">
+  .repa-cover-stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 6px;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    border-top: 1px solid rgba(217, 119, 6, 0.45);
+    font-size: 11px;
+    font-weight: 700;
+    color: #fef3c7;
+    line-height: 1.2;
+  }
+  .repa-cs-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(251, 191, 36, 0.14);
+    border: 1px solid rgba(253, 230, 138, 0.5);
+    white-space: nowrap;
+  }
+  .repa-cs-pill--hard {
+    background: rgba(244, 63, 94, 0.22);
+    border-color: rgba(255, 228, 230, 0.65);
+    color: #ffe4e6;
+  }
+  .repa-cs-pill--time {
+    background: transparent;
+    border-color: transparent;
+    color: #cbd5e1;
+    font-weight: 600;
+    font-size: 10px;
+  }
+</style>
+<script id="repa-cover-stats-script">
+  (function () {
+    const REPA_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz-iH6pW2vZ6g-G6g9j3K8h2Q5l8Y6w9x0/exec';
+    const formatRelativeTime = (iso) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      const now = new Date();
+      const diffMs = now - d;
+      const diffMin = Math.floor(diffMs / 60000);
+      const hhmm = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+      if (diffMin < 1) return 'Ahora';
+      if (diffMin < 60) return 'Hace ' + diffMin + ' min';
+      const sameDay = d.toDateString() === now.toDateString();
+      if (sameDay) return 'Hoy ' + hhmm;
+      const y = new Date(now); y.setDate(now.getDate() - 1);
+      if (d.toDateString() === y.toDateString()) return 'Ayer ' + hhmm;
+      return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' });
+    };
+    const applyStatsToLink = (link, hard, pct, pending, total, when) => {
+      if (!link) return;
+      let box = link.querySelector('.repa-cover-stats');
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'repa-cover-stats';
+        link.appendChild(box);
+      }
+      box.innerHTML =
+        `<span class="repa-cs-pill repa-cs-pill--hard"><i class="fas fa-star" aria-hidden="true"></i> ${hard}</span>` +
+        `<span class="repa-cs-pill">${pct}%</span>` +
+        `<span class="repa-cs-pill">${pending}/${total}</span>` +
+        (when ? `<span class="repa-cs-pill repa-cs-pill--time">${when}</span>` : '');
+    };
+    const renderDefaultRepasoBars = () => {
+      document.querySelectorAll('a[href*="repa1-"]').forEach((link) => {
+        if (!link.querySelector('.repa-cover-stats')) {
+          applyStatsToLink(link, 0, 0, 25, 25, '');
+        }
+      });
+    };
+    const renderCoverStats = (items) => {
+      if (!Array.isArray(items) || !items.length) return;
+      items.forEach((it) => {
+        const aid = String(it.activityId || '').trim().toLowerCase();
+        if (!aid) return;
+        const link = document.querySelector(`a[href*="${aid}"]`) || document.querySelector(`[data-card-id="${aid}"] a`);
+        if (!link) return;
+        const total = Number(it.total) || 0;
+        const seen = Number(it.seenCount) || 0;
+        const hard = Array.isArray(it.progress?.hardIds) ? it.progress.hardIds.length : (Array.isArray(it.hardWords) ? it.hardWords.length : 0);
+        const pct = total > 0 ? Math.round((seen / total) * 100) : (Number(it.percent) || 0);
+        const pending = Math.max(0, total - seen);
+        const when = formatRelativeTime(it.lastVisitAt || it.updatedAt);
+        applyStatsToLink(link, hard, pct, pending, total, when);
+      });
+    };
+    const loadAllRepasoCover = async () => {
+      renderDefaultRepasoBars();
+      try {
+        const firstName = localStorage.getItem('access_first_name') || '';
+        const lastName = localStorage.getItem('access_last_name') || '';
+        const sessionToken = localStorage.getItem('dialog_server_session') || '';
+        if (!firstName || !sessionToken) return;
+        const ep = (typeof DIALOG_RESULT_ENDPOINT !== 'undefined' && DIALOG_RESULT_ENDPOINT) || REPA_ENDPOINT;
+        const res = await fetch(ep, {
+          method: 'POST',
+          mode: 'cors',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({ eventType: 'getRepasoAll', firstName, lastName, sessionToken })
+        });
+        const data = await res.json();
+        if (data?.ok && Array.isArray(data.items)) renderCoverStats(data.items);
+      } catch (_) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadAllRepasoCover);
+    else loadAllRepasoCover();
+  })();
 </script>
 </body>
 

@@ -3470,6 +3470,8 @@
         const session = readActiveSession();
         if (!session) {
           setSyncLabel('Solo local');
+          const bo = document.getElementById('repa-boot-overlay');
+          if (bo) bo.classList.add('is-done');
           return;
         }
         try {
@@ -3526,6 +3528,9 @@
           render();
         } catch (_) {
           setSyncLabel('Pendiente (local)');
+        } finally {
+          const bo = document.getElementById('repa-boot-overlay');
+          if (bo) bo.classList.add('is-done');
         }
       };
 
@@ -4408,7 +4413,7 @@
 
       const renderDoneView = () => {
         doneSummary.textContent = 'Has repasado las ' + ITEMS.length + ' tarjetas en ' + formatTime(state.timeSpentSec) + ' (' + state.audioPlays + ' escuchas).';
-        if (state.hardIds.length > 0) {
+        if (state.hardIds.length > 0 && filter !== 'hard') {
           doneReviewHard.hidden = false;
           doneReviewHard.innerHTML = '<i class="fas fa-star" aria-hidden="true"></i> Repasar solo difíciles (' + state.hardIds.length + ')';
         } else {
@@ -4543,16 +4548,29 @@
           render();
           return;
         }
-        // En Difíciles: al pasar la última tarjeta, mostrar ¡Repaso completado!
-        if (currentListPos >= list.length - 1) {
+        // En Difíciles: al pasar la tarjeta, quitarla de difíciles (descuenta contador) y al final mostrar ¡Repaso completado!
+        const currentHard = getActiveCardItem();
+        if (currentHard) {
+          markSeen(currentHard.id);
+          if (!state.knownIds.includes(currentHard.id)) state.knownIds.push(currentHard.id);
+          const hIdx = state.hardIds.indexOf(currentHard.id);
+          if (hIdx >= 0) state.hardIds.splice(hIdx, 1);
+          const cIdx = state.carriedHardIds.indexOf(currentHard.id);
+          if (cIdx >= 0) state.carriedHardIds.splice(cIdx, 1);
+        }
+        const remainingHard = getFilteredItems();
+        if (!remainingHard.length) {
           showingDone = true;
+          currentListPos = 0;
           isFlipped = false;
+          saveState();
           render();
           return;
         }
-        currentListPos += 1;
+        if (currentListPos >= remainingHard.length) currentListPos = 0;
         isFlipped = false;
-        renderCardView();
+        saveState();
+        render();
       };
 
       // Retomar posición inicial guardada dentro de pendientes
@@ -5153,6 +5171,61 @@
       }
     }, { passive: true });
   })();
+</script>
+<style id="repa-boot-style">
+  #repa-boot-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 99996;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: linear-gradient(135deg, #0b1120 0%, #111827 50%, #0f172a 100%);
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+  }
+  #repa-boot-overlay.is-done {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .repa-boot-card {
+    text-align: center;
+    padding: 24px 28px;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%);
+    border: 1.5px solid #d97706;
+    box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55), 0 0 18px rgba(251, 191, 36, 0.25);
+    color: #fef3c7;
+  }
+  @keyframes repaBootSpin { to { transform: rotate(360deg); } }
+  .repa-boot-spinner {
+    width: 34px;
+    height: 34px;
+    margin: 0 auto 12px;
+    border-radius: 50%;
+    border: 3px solid rgba(251, 191, 36, 0.22);
+    border-top-color: #fbbf24;
+    animation: repaBootSpin 0.8s linear infinite;
+  }
+  .repa-boot-card p {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #fef3c7;
+  }
+</style>
+<div id="repa-boot-overlay" role="status" aria-live="polite">
+  <div class="repa-boot-card">
+    <div class="repa-boot-spinner" aria-hidden="true"></div>
+    <p>Cargando contenido…</p>
+  </div>
+</div>
+<script id="repa-boot-fallback">
+  window.setTimeout(() => {
+    const bo = document.getElementById('repa-boot-overlay');
+    if (bo) bo.classList.add('is-done');
+  }, 5000);
 </script>
 <style id="repa-offline-style">
   #repa-offline-overlay {

@@ -1056,8 +1056,12 @@
     .grid-item.is-grid-playing {
       position: relative;
       z-index: 4;
+      background: linear-gradient(145deg, #9f1239 0%, #be123c 100%) !important;
       transform: none !important;
       animation: gridActiveGlow 1.35s ease-in-out infinite;
+    }
+    .grid-item.is-grid-playing .grid-label {
+      color: #ffffff !important;
     }
     .repa-body.is-filter-hard .grid-item.is-grid-playing {
       border-color: #78350f;
@@ -2926,7 +2930,7 @@
     "id": 10,
     "label": "El limón",
     "image": "https://fawzinoo.github.io/Fotos/limon.webp",
-    "audioUrl": "https://fawzinoo.github.io/audios/El limón.mp3"
+    "audioUrl": "https://fawzinoo.github.io/audios/El limon.mp3"
   },
   {
     "id": 11,
@@ -2968,13 +2972,13 @@
     "id": 17,
     "label": "El melón",
     "image": "https://fawzinoo.github.io/Fotos/melon.webp",
-    "audioUrl": "https://fawzinoo.github.io/audios/El melón.mp3"
+    "audioUrl": "https://fawzinoo.github.io/audios/El melon.mp3"
   },
   {
     "id": 18,
     "label": "La sandía",
     "image": "https://fawzinoo.github.io/Fotos/sandía.webp",
-    "audioUrl": "https://fawzinoo.github.io/audios/La sandía.mp3"
+    "audioUrl": "https://fawzinoo.github.io/audios/La sandia.mp3"
   },
   {
     "id": 19,
@@ -3010,7 +3014,7 @@
     "id": 24,
     "label": "El plátano",
     "image": "https://fawzinoo.github.io/Fotos/platano.webp",
-    "audioUrl": "https://fawzinoo.github.io/audios/El plátano.mp3"
+    "audioUrl": "https://fawzinoo.github.io/audios/El platano.mp3"
   },
   {
     "id": 25,
@@ -3841,7 +3845,16 @@
         }
       });
       player.addEventListener('pause', () => setAudioPlayingUI(false));
-      player.addEventListener('error', () => setAudioPlayingUI(false));
+      player.addEventListener('error', () => {
+        setAudioPlayingUI(false);
+        if (listPlayAllActive || playAllActive || autoFlipActive) {
+          window.setTimeout(() => {
+            if (listPlayAllActive || playAllActive || autoFlipActive) {
+              player.dispatchEvent(new Event('ended'));
+            }
+          }, 900);
+        }
+      });
       if (cardAudioBtnEl) {
         cardAudioBtnEl.addEventListener('animationend', (ev) => {
           if (ev.animationName === 'repaAudioPop') cardAudioBtnEl.classList.remove('is-clicked');
@@ -3850,6 +3863,13 @@
       const playAudio = (item) => {
         if (!item || !item.audioUrl) {
           showToast('Sin audio para este elemento');
+          if (listPlayAllActive || playAllActive || autoFlipActive) {
+            window.setTimeout(() => {
+              if (listPlayAllActive || playAllActive || autoFlipActive) {
+                player.dispatchEvent(new Event('ended'));
+              }
+            }, 900);
+          }
           return;
         }
         try {
@@ -3857,13 +3877,19 @@
           currentPlayingItemId = item.id;
           player.src = item.audioUrl;
           player.currentTime = 0;
-          player.play().catch(() => {
+          player.play().catch((err) => {
             currentPlayingItemId = null;
             setAudioPlayingUI(false);
-            if (playAllActive) stopPlayAll({ pausePlayer: false });
-            if (autoFlipActive) stopAutoFlip({ pausePlayer: false });
+            if (err && err.name === 'AbortError') return;
+            if (listPlayAllActive || playAllActive || autoFlipActive) {
+              window.setTimeout(() => {
+                if (listPlayAllActive || playAllActive || autoFlipActive) {
+                  player.dispatchEvent(new Event('ended'));
+                }
+              }, 1000);
+              return;
+            }
             if (audioLoopActive) stopAudioLoop({ pausePlayer: false });
-            if (listPlayAllActive) stopListPlayAll({ pausePlayer: false });
             showToast('Pulsa otra vez para escuchar');
           });
           state.audioPlays += 1;

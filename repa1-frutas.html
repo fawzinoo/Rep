@@ -3409,48 +3409,56 @@
         return msg.includes('revok') || msg.includes('session_invalid') || msg.includes('otra sesi') || msg.includes('otro dispositivo');
       };
       let kickingOut = false;
-      const kickOutSession = () => {
+      const kickOutSession = async () => {
         if (kickingOut) return;
         kickingOut = true;
-        try {
-          const session = readActiveSession();
-          if (session && META.endpoint) {
-            fetch(META.endpoint, {
-              method: 'POST',
-              mode: 'cors',
-              keepalive: true,
-              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-              body: JSON.stringify({
-                eventType: 'saveRepasoProgress',
-                firstName: session.firstName,
-                lastName: session.lastName,
-                sessionToken: session.sessionToken,
-                activityId: META.activityId,
-                unit: META.unit,
-                topic: META.topic,
-                total: ITEMS.length,
-                seenCount: state.seenIds.length,
-                status: state.status,
-                completedCount: state.completedCount,
-                timeSpentSec: state.timeSpentSec,
-                audioPlays: state.audioPlays,
-                firstVisitAt: state.firstVisitAt,
-                lastVisitAt: state.lastVisitAt || new Date().toISOString(),
-                progress: {
-                  seenIds: state.seenIds,
-                  knownIds: state.knownIds,
-                  hardIds: state.hardIds,
-                  carriedHardIds: state.carriedHardIds,
-                  orderIds: state.orderIds,
-                  currentIndex: state.currentIndex,
-                  celebratedDone: state.celebratedDone
-                }
-              })
-            }).catch(() => {});
-          }
-        } catch (_) {}
-        try { localStorage.setItem('dialog_session_revoked', 'true'); } catch (_) {}
-        window.setTimeout(() => { window.location.replace('./grup2.html'); }, 150);
+        const redirect = () => {
+          try { localStorage.setItem('dialog_session_revoked', 'true'); } catch (_) {}
+          window.location.replace('./grup2.html');
+        };
+        if (sheetSyncTimer) {
+          clearTimeout(sheetSyncTimer);
+          sheetSyncTimer = null;
+          try {
+            const session = readActiveSession();
+            if (session && META.endpoint) {
+              const send = fetch(META.endpoint, {
+                method: 'POST',
+                mode: 'cors',
+                keepalive: true,
+                headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                body: JSON.stringify({
+                  eventType: 'saveRepasoProgress',
+                  firstName: session.firstName,
+                  lastName: session.lastName,
+                  sessionToken: session.sessionToken,
+                  activityId: META.activityId,
+                  unit: META.unit,
+                  topic: META.topic,
+                  total: ITEMS.length,
+                  seenCount: state.seenIds.length,
+                  status: state.status,
+                  completedCount: state.completedCount,
+                  timeSpentSec: state.timeSpentSec,
+                  audioPlays: state.audioPlays,
+                  firstVisitAt: state.firstVisitAt,
+                  lastVisitAt: state.lastVisitAt || new Date().toISOString(),
+                  progress: {
+                    seenIds: state.seenIds,
+                    knownIds: state.knownIds,
+                    hardIds: state.hardIds,
+                    carriedHardIds: state.carriedHardIds,
+                    orderIds: state.orderIds,
+                    currentIndex: state.currentIndex,
+                    celebratedDone: Boolean(state.celebratedDone)
+                  }
+                })
+              }).catch(() => {});
+              await Promise.race([send, new Promise((r) => window.setTimeout(r, 2000))]);
+            }
+          } catch (_) {}
+        }
+        redirect();
       };
       window.addEventListener('storage', (e) => {
         if (e.key === 'dialog_session_revoked' && e.newValue === 'true') {

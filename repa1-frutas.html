@@ -3535,6 +3535,7 @@
         state.status = percent >= 100 ? 'completado' : 'en_curso';
         if (!skipSync) scheduleSheetSync(immediate);
       };
+      window.addEventListener('online', () => { scheduleSheetSync(true); });
 
       const splitArticle = (label) => {
         const m = /^(El|La|Los|Las)\s+(.+)$/i.exec(String(label || '').trim());
@@ -4136,6 +4137,7 @@
       };
 
       let preloadedImgUrl = '';
+      const preloadAudioCache = new Map();
       const preloadNextCardImage = () => {
         const list = getFilteredItems();
         if (list.length < 2) {
@@ -4144,6 +4146,12 @@
         }
         const nextIdx = (currentListPos + 1) % list.length;
         const nextItem = list[nextIdx];
+        if (nextItem && nextItem.audioUrl && !preloadAudioCache.has(nextItem.audioUrl)) {
+          const a = new Audio();
+          a.preload = 'auto';
+          a.src = nextItem.audioUrl;
+          preloadAudioCache.set(nextItem.audioUrl, a);
+        }
         if (nextItem && nextItem.image) {
           if (nextCardImg && nextCardImg.getAttribute('src') !== nextItem.image) {
             nextCardImg.src = nextItem.image;
@@ -4872,6 +4880,8 @@
           const allPendingDone = getOrderedItems().every((it) => state.knownIds.includes(it.id));
           showingDone = allPendingDone && (nextFilter === 'pending' || state.hardIds.length === 0);
           filter = nextFilter;
+          if (nextFilter === 'hard') mode = 'list';
+          else mode = 'cards';
           currentListPos = 0;
           isFlipped = false;
           render();
@@ -4880,7 +4890,7 @@
 
       doneReviewHard.addEventListener('click', () => {
         showingDone = false;
-        mode = 'cards';
+        mode = 'list';
         filter = 'hard';
         currentListPos = 0;
         isFlipped = false;

@@ -13022,19 +13022,25 @@ button,
 })();
 </script>
 <style id="repa-cover-stats-style">
+  .card a:has(.repa-cover-stats) {
+    position: relative;
+  }
   .repa-cover-stats {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
+    align-items: flex-end;
     gap: 5px;
-    padding: 5px 6px;
-    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-    border-top: 1px solid rgba(217, 119, 6, 0.45);
+    padding: 0;
+    background: transparent;
+    border: 0;
     font-size: 11px;
-    font-weight: 700;
-    color: #fef3c7;
+    font-weight: 800;
     line-height: 1.2;
+    pointer-events: none;
   }
   .repa-cs-pill {
     display: inline-flex;
@@ -13042,20 +13048,36 @@ button,
     gap: 3px;
     padding: 2px 6px;
     border-radius: 999px;
-    background: rgba(251, 191, 36, 0.14);
-    border: 1px solid rgba(253, 230, 138, 0.5);
+    background: rgba(15, 23, 42, 0.86);
+    border: 1px solid rgba(253, 230, 138, 0.65);
+    color: #fef3c7;
     white-space: nowrap;
   }
   .repa-cs-pill--hard {
-    background: rgba(244, 63, 94, 0.22);
-    border-color: rgba(255, 228, 230, 0.65);
+    background: rgba(159, 18, 57, 0.9);
+    border-color: rgba(255, 228, 230, 0.75);
     color: #ffe4e6;
   }
+  .repa-cs-pill--pct-low {
+    background: #ea580c;
+    border-color: #fed7aa;
+    color: #ffffff;
+  }
+  .repa-cs-pill--pct-mid {
+    background: rgba(15, 23, 42, 0.86);
+    border-color: rgba(253, 230, 138, 0.65);
+    color: #fef3c7;
+  }
+  .repa-cs-pill--pct-high {
+    background: rgba(20, 83, 45, 0.92);
+    border-color: rgba(187, 247, 208, 0.75);
+    color: #dcfce7;
+  }
   .repa-cs-pill--time {
-    background: transparent;
-    border-color: transparent;
-    color: #cbd5e1;
-    font-weight: 600;
+    background: rgba(15, 23, 42, 0.86);
+    border-color: rgba(253, 230, 138, 0.65);
+    color: #fef3c7;
+    font-weight: 700;
     font-size: 10px;
   }
 </style>
@@ -13086,9 +13108,10 @@ button,
         box.className = 'repa-cover-stats';
         link.appendChild(box);
       }
+      const pctClass = pct < 20 ? 'repa-cs-pill--pct-low' : (pct >= 80 ? 'repa-cs-pill--pct-high' : 'repa-cs-pill--pct-mid');
       box.innerHTML =
         `<span class="repa-cs-pill repa-cs-pill--hard"><i class="fas fa-star" aria-hidden="true"></i> ${hard}</span>` +
-        `<span class="repa-cs-pill">${pct}%</span>` +
+        `<span class="repa-cs-pill ${pctClass}">${pct}%</span>` +
         `<span class="repa-cs-pill">${pending}/${total}</span>` +
         (when ? `<span class="repa-cs-pill repa-cs-pill--time">${when}</span>` : '');
     };
@@ -13119,8 +13142,12 @@ button,
         applyStatsToLink(link, hard, pct, pending, total, when);
       });
     };
-    const loadAllRepasoCover = async () => {
-      renderDefaultRepasoBars();
+    let lastRepaCoverFetchAt = 0;
+    const loadAllRepasoCover = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRepaCoverFetchAt < 2000) return;
+      if (navigator.onLine === false) return;
+      lastRepaCoverFetchAt = now;
       try {
         const firstName = localStorage.getItem('access_first_name') || '';
         const lastName = localStorage.getItem('access_last_name') || '';
@@ -13137,8 +13164,12 @@ button,
         if (data?.ok && Array.isArray(data.items)) renderCoverStats(data.items);
       } catch (_) {}
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadAllRepasoCover);
-    else loadAllRepasoCover();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => loadAllRepasoCover(true));
+    else loadAllRepasoCover(true);
+    window.addEventListener('pageshow', () => loadAllRepasoCover(true));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAllRepasoCover(); });
+    window.addEventListener('focus', () => loadAllRepasoCover());
+    window.addEventListener('online', () => loadAllRepasoCover(true));
   })();
 </script>
 </body>

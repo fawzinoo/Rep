@@ -13142,6 +13142,19 @@ button,
         applyStatsToLink(link, hard, pct, pending, total, when);
       });
     };
+    const REPA_CACHE_KEY = 'repaso_cover_cache_v1';
+    const readRepasoCache = () => {
+      try {
+        const raw = localStorage.getItem(REPA_CACHE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) { return []; }
+    };
+    const writeRepasoCache = (items) => {
+      try {
+        if (Array.isArray(items)) localStorage.setItem(REPA_CACHE_KEY, JSON.stringify(items));
+      } catch (_) {}
+    };
     let lastRepaCoverFetchAt = 0;
     const loadAllRepasoCover = async (force = false) => {
       const now = Date.now();
@@ -13161,10 +13174,19 @@ button,
           body: JSON.stringify({ eventType: 'getRepasoAll', firstName, lastName, sessionToken })
         });
         const data = await res.json();
-        if (data?.ok && Array.isArray(data.items)) renderCoverStats(data.items);
+        if (data?.ok && Array.isArray(data.items)) {
+          writeRepasoCache(data.items);
+          renderCoverStats(data.items);
+        }
       } catch (_) {}
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => loadAllRepasoCover(true));
+    const cachedRepa = readRepasoCache();
+    if (cachedRepa.length) renderCoverStats(cachedRepa);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => {
+      const c = readRepasoCache();
+      if (c.length) renderCoverStats(c);
+      loadAllRepasoCover(true);
+    });
     else loadAllRepasoCover(true);
     window.addEventListener('pageshow', () => loadAllRepasoCover(true));
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAllRepasoCover(); });

@@ -3141,40 +3141,15 @@
 
   <div class="repa-modal-backdrop" id="repa-timing-modal" role="dialog" aria-modal="true" aria-labelledby="repa-timing-title" hidden>
     <div class="repa-modal-card" style="max-width: 340px; text-align: center; background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%) !important; border: 1.5px solid #d97706 !important; color: #fef3c7 !important; box-shadow: 0 24px 55px rgba(0, 0, 0, 0.65), 0 0 22px rgba(251, 191, 36, 0.25) !important;">
-      <h2 class="repa-modal-title" id="repa-timing-title" style="color: #fef3c7 !important; font-size: 16px; margin-bottom: 14px;">Tiempos de reproducción</h2>
+      <h2 class="repa-modal-title" id="repa-timing-title" style="color: #fef3c7 !important; font-size: 16px; margin-bottom: 14px;">Velocidad de repaso</h2>
       <div style="display: grid; gap: 12px; margin-bottom: 16px; text-align: left;">
         <label style="display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: #fde68a;">
-          <span>Flip vertical (por defecto: 1.5 s)</span>
-          <select id="repa-timing-flip" style="padding: 9px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: #0f172a; color: #fef3c7; font-size: 14px; font-weight: 700;">
-            <option value="500">0.5 s</option>
-            <option value="1000">1.0 s</option>
-            <option value="1500">1.5 s (por defecto)</option>
-            <option value="2000">2.0 s</option>
-            <option value="3000">3.0 s</option>
-            <option value="4000">4.0 s</option>
-            <option value="5000">5.0 s</option>
-            <option value="6000">6.0 s</option>
-            <option value="7000">7.0 s</option>
-            <option value="8000">8.0 s</option>
-            <option value="9000">9.0 s</option>
-            <option value="10000">10.0 s</option>
-          </select>
-        </label>
-        <label style="display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: #fde68a;">
-          <span>Entre tarjetas (por defecto: 2.0 s)</span>
-          <select id="repa-timing-next" style="padding: 9px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: #0f172a; color: #fef3c7; font-size: 14px; font-weight: 700;">
-            <option value="500">0.5 s</option>
-            <option value="1000">1.0 s</option>
-            <option value="1500">1.5 s</option>
-            <option value="2000">2.0 s (por defecto)</option>
-            <option value="3000">3.0 s</option>
-            <option value="4000">4.0 s</option>
-            <option value="5000">5.0 s</option>
-            <option value="6000">6.0 s</option>
-            <option value="7000">7.0 s</option>
-            <option value="8000">8.0 s</option>
-            <option value="9000">9.0 s</option>
-            <option value="10000">10.0 s</option>
+          <span>Elige tu ritmo:</span>
+          <select id="repa-timing-speed" style="padding: 10px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: #0f172a; color: #fef3c7; font-size: 14px; font-weight: 700;">
+            <option value="fast">Rápido (1.0 s)</option>
+            <option value="normal">Normal (por defecto)</option>
+            <option value="slow">Lento (3.5 s)</option>
+            <option value="very_slow">Muy lento (6.0 s)</option>
           </select>
         </label>
       </div>
@@ -6000,43 +5975,47 @@
 <script id="repa-timing-script">
   (() => {
     const KEY = 'repa_timing_prefs_v1';
-    const loadPrefs = () => {
+    const PRESETS = {
+      fast:      { flipMs: 1000, nextMs: 1000 },
+      normal:    { flipMs: 1500, nextMs: 2000 },
+      slow:      { flipMs: 3500, nextMs: 4000 },
+      very_slow: { flipMs: 6000, nextMs: 7000 }
+    };
+    const loadPresetKey = () => {
       try {
         const p = JSON.parse(localStorage.getItem(KEY) || '{}');
-        return {
-          flipMs: Number(p.flipMs) > 0 ? Number(p.flipMs) : 1500,
-          nextMs: Number(p.nextMs) > 0 ? Number(p.nextMs) : 2000
-        };
+        return (p.preset && PRESETS[p.preset]) ? p.preset : 'normal';
       } catch (_) {
-        return { flipMs: 1500, nextMs: 2000 };
+        return 'normal';
       }
     };
-    const prefs = loadPrefs();
-    window.repaPlayFlipDelayMs = prefs.flipMs;
-    window.repaPlayNextDelayMs = prefs.nextMs;
+    let currentPreset = loadPresetKey();
+    const applyPreset = (key) => {
+      const cfg = PRESETS[key] || PRESETS.normal;
+      currentPreset = PRESETS[key] ? key : 'normal';
+      window.repaPlayFlipDelayMs = cfg.flipMs;
+      window.repaPlayNextDelayMs = cfg.nextMs;
+    };
+    applyPreset(currentPreset);
 
     const btn = document.getElementById('card-timing-btn');
     const modal = document.getElementById('repa-timing-modal');
-    const selFlip = document.getElementById('repa-timing-flip');
-    const selNext = document.getElementById('repa-timing-next');
+    const selSpeed = document.getElementById('repa-timing-speed');
     const cancelBtn = document.getElementById('repa-timing-cancel');
     const saveBtn = document.getElementById('repa-timing-save');
     const close = () => { if (modal) modal.hidden = true; };
     if (btn && modal) {
       btn.addEventListener('click', () => {
-        if (selFlip) selFlip.value = String(window.repaPlayFlipDelayMs || 1500);
-        if (selNext) selNext.value = String(window.repaPlayNextDelayMs || 2000);
+        if (selSpeed) selSpeed.value = currentPreset;
         modal.hidden = false;
       });
     }
     if (cancelBtn) cancelBtn.addEventListener('click', close);
     if (saveBtn) {
       saveBtn.addEventListener('click', () => {
-        const flipMs = Number(selFlip && selFlip.value) || 1500;
-        const nextMs = Number(selNext && selNext.value) || 2000;
-        window.repaPlayFlipDelayMs = flipMs;
-        window.repaPlayNextDelayMs = nextMs;
-        try { localStorage.setItem(KEY, JSON.stringify({ flipMs, nextMs })); } catch (_) {}
+        const key = (selSpeed && PRESETS[selSpeed.value]) ? selSpeed.value : 'normal';
+        applyPreset(key);
+        try { localStorage.setItem(KEY, JSON.stringify({ preset: key })); } catch (_) {}
         close();
       });
     }

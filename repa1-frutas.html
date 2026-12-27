@@ -3067,6 +3067,9 @@
           <button type="button" class="flash-float-btn flash-playall-btn" id="card-playall-btn" aria-label="Reproducir todas las tarjetas" title="Reproducir todas">
             <i class="fas fa-play" aria-hidden="true"></i>
           </button>
+          <button type="button" class="flash-float-btn flash-timing-btn" id="card-timing-btn" aria-label="Ajustar tiempos de reproducción" title="Tiempos de reproducción">
+            <i class="fas fa-clock" aria-hidden="true"></i>
+          </button>
           <button type="button" class="flash-float-btn flash-people-btn" id="card-participants-btn" aria-label="Ver quiénes están en este repaso" title="Personas en este repaso">
             <i class="fas fa-users" aria-hidden="true"></i>
           </button>
@@ -3130,6 +3133,41 @@
       <div class="repa-modal-actions">
         <button type="button" class="repa-modal-btn repa-modal-btn--cancel" id="reset-modal-cancel">Cancelar</button>
         <button type="button" class="repa-modal-btn repa-modal-btn--confirm" id="reset-modal-confirm">Reiniciar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="repa-modal-backdrop" id="repa-timing-modal" role="dialog" aria-modal="true" aria-labelledby="repa-timing-title" hidden>
+    <div class="repa-modal-card" style="max-width: 340px; text-align: center; background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%) !important; border: 1.5px solid #d97706 !important; color: #fef3c7 !important; box-shadow: 0 24px 55px rgba(0, 0, 0, 0.65), 0 0 22px rgba(251, 191, 36, 0.25) !important;">
+      <h2 class="repa-modal-title" id="repa-timing-title" style="color: #fef3c7 !important; font-size: 16px; margin-bottom: 14px;">Tiempos de reproducción</h2>
+      <div style="display: grid; gap: 12px; margin-bottom: 16px; text-align: left;">
+        <label style="display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: #fde68a;">
+          <span>Frente → Reverso (actual: 1.5 s)</span>
+          <select id="repa-timing-flip" style="padding: 9px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: #0f172a; color: #fef3c7; font-size: 14px; font-weight: 700;">
+            <option value="500">0.5 s</option>
+            <option value="1000">1.0 s</option>
+            <option value="1500">1.5 s (por defecto)</option>
+            <option value="2000">2.0 s</option>
+            <option value="3000">3.0 s</option>
+            <option value="4000">4.0 s</option>
+          </select>
+        </label>
+        <label style="display: grid; gap: 6px; font-size: 13px; font-weight: 700; color: #fde68a;">
+          <span>Entre tarjetas (actual: 2.0 s)</span>
+          <select id="repa-timing-next" style="padding: 9px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: #0f172a; color: #fef3c7; font-size: 14px; font-weight: 700;">
+            <option value="500">0.5 s</option>
+            <option value="1000">1.0 s</option>
+            <option value="1500">1.5 s</option>
+            <option value="2000">2.0 s (por defecto)</option>
+            <option value="3000">3.0 s</option>
+            <option value="4000">4.0 s</option>
+            <option value="5000">5.0 s</option>
+          </select>
+        </label>
+      </div>
+      <div class="repa-modal-actions" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <button type="button" class="repa-modal-btn repa-modal-btn--cancel" id="repa-timing-cancel" style="background: rgba(251, 191, 36, 0.14) !important; border: 1.5px solid #d97706 !important; color: #fef3c7 !important;">Cancelar</button>
+        <button type="button" class="repa-modal-btn" id="repa-timing-save" style="background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%) !important; border: 1.5px solid #ffe4e6 !important; color: #ffffff !important;">Guardar</button>
       </div>
     </div>
   </div>
@@ -4256,7 +4294,7 @@
                 const cur = getActiveCardItem();
                 if (cur && cur.id === active.id) playAudio(cur);
               }, 1000);
-            }, 1500);
+            }, Number(window.repaPlayFlipDelayMs) || 1500);
             return;
           }
           // 3) 2,0 s tras el audio en reverso -> pasar a la siguiente tarjeta (o detener al final en Difíciles)
@@ -4273,7 +4311,7 @@
             window.setTimeout(() => {
               if (playAllActive && !showingDone && mode === 'cards') runPlayAllCurrentCard();
             }, 460);
-          }, 2000);
+          }, Number(window.repaPlayNextDelayMs) || 2000);
           return;
         }
         if (autoFlipActive && !showingDone && mode === 'cards') {
@@ -5944,6 +5982,56 @@
     window.addEventListener('offline', update);
     window.addEventListener('online', update);
     update();
+  })();
+</script>
+<script id="repa-timing-script">
+  (() => {
+    const KEY = 'repa_timing_prefs_v1';
+    const loadPrefs = () => {
+      try {
+        const p = JSON.parse(localStorage.getItem(KEY) || '{}');
+        return {
+          flipMs: Number(p.flipMs) > 0 ? Number(p.flipMs) : 1500,
+          nextMs: Number(p.nextMs) > 0 ? Number(p.nextMs) : 2000
+        };
+      } catch (_) {
+        return { flipMs: 1500, nextMs: 2000 };
+      }
+    };
+    const prefs = loadPrefs();
+    window.repaPlayFlipDelayMs = prefs.flipMs;
+    window.repaPlayNextDelayMs = prefs.nextMs;
+
+    const btn = document.getElementById('card-timing-btn');
+    const modal = document.getElementById('repa-timing-modal');
+    const selFlip = document.getElementById('repa-timing-flip');
+    const selNext = document.getElementById('repa-timing-next');
+    const cancelBtn = document.getElementById('repa-timing-cancel');
+    const saveBtn = document.getElementById('repa-timing-save');
+    const close = () => { if (modal) modal.hidden = true; };
+    if (btn && modal) {
+      btn.addEventListener('click', () => {
+        if (selFlip) selFlip.value = String(window.repaPlayFlipDelayMs || 1500);
+        if (selNext) selNext.value = String(window.repaPlayNextDelayMs || 2000);
+        modal.hidden = false;
+      });
+    }
+    if (cancelBtn) cancelBtn.addEventListener('click', close);
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const flipMs = Number(selFlip && selFlip.value) || 1500;
+        const nextMs = Number(selNext && selNext.value) || 2000;
+        window.repaPlayFlipDelayMs = flipMs;
+        window.repaPlayNextDelayMs = nextMs;
+        try { localStorage.setItem(KEY, JSON.stringify({ flipMs, nextMs })); } catch (_) {}
+        close();
+      });
+    }
+    if (modal) {
+      modal.addEventListener('click', (ev) => {
+        if (ev.target === modal) close();
+      });
+    }
   })();
 </script>
 <script id="repa-hover-enter-click">

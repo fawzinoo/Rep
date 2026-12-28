@@ -2876,6 +2876,7 @@
           .repa-card-frame .flash-people-btn { top: auto !important; bottom: 146px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-timing-btn { top: auto !important; bottom: 180px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 214px !important; left: 8px !important; right: auto !important; }
+          .repa-card-frame .flash-mute-btn   { top: auto !important; bottom: 248px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 155px !important; left: 8px !important; right: auto !important; display: none; background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%) !important; border-color: #ffe4e6 !important; color: #ffffff !important; box-shadow: 0 0 12px rgba(244, 63, 94, 0.55), 0 4px 10px rgba(190, 18, 60, 0.35) !important; transform: scale(1) !important; }
           .repa-card-frame .flash-stop-btn i { color: #ffffff !important; }
           .repa-card-frame .flash-playloop-btn { top: auto !important; bottom: 189px !important; left: 8px !important; right: auto !important; display: none; transform: scale(1) !important; }
@@ -3013,6 +3014,7 @@
           .repa-card-frame.is-play-session .flash-people-btn { bottom: 223px !important; }
           .repa-card-frame.is-play-session .flash-timing-btn { bottom: 257px !important; }
           .repa-card-frame.is-play-session .flash-lang-btn   { bottom: 291px !important; }
+          .repa-card-frame.is-play-session .flash-mute-btn   { bottom: 325px !important; }
           .repa-card-frame.is-play-session .flash-stop-btn,
           .repa-card-frame.is-play-session .flash-playloop-btn {
             display: inline-flex !important;
@@ -3035,11 +3037,13 @@
             .repa-card-frame .flash-people-btn { top: auto !important; bottom: 164px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-timing-btn { top: auto !important; bottom: 202px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 240px !important; left: 6px !important; right: auto !important; }
+            .repa-card-frame .flash-mute-btn   { top: auto !important; bottom: 278px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 178px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-playloop-btn { top: auto !important; bottom: 218px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame.is-play-session .flash-people-btn { bottom: 256px !important; }
             .repa-card-frame.is-play-session .flash-timing-btn { bottom: 294px !important; }
             .repa-card-frame.is-play-session .flash-lang-btn   { bottom: 332px !important; }
+            .repa-card-frame.is-play-session .flash-mute-btn   { bottom: 370px !important; }
             .repa-play-vprogress { left: 20px; width: 22px; bottom: 40px; height: 138px; }
             .repa-play-vprogress__tip { left: 30px; }
           }
@@ -3404,7 +3408,7 @@
           </button>
           <div id="repa-card-menu" hidden>
           <button type="button" class="flash-float-btn flash-audio-btn" id="card-audio-btn" aria-label="Escuchar pronunciación" title="Escuchar (A)">
-            <i class="fas fa-volume-up" aria-hidden="true"></i>
+            <i class="fas fa-headphones" aria-hidden="true"></i>
           </button>
           <button type="button" class="flash-float-btn flash-star-btn" id="card-star-btn" aria-label="Marcar como difícil" title="Difícil (S)">
             <i class="fas fa-star" aria-hidden="true"></i>
@@ -3427,6 +3431,9 @@
           </button>
           <button type="button" class="flash-float-btn flash-playloop-btn" id="card-playloop-btn" aria-label="Repetir ronda sin parar" aria-pressed="false" title="Repetir ronda">
             <i class="fas fa-retweet" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="flash-float-btn flash-mute-btn" id="card-mute-btn" aria-label="Silenciar audios" aria-pressed="false" title="Silenciar audios">
+            <i class="fas fa-volume-up" aria-hidden="true"></i>
           </button>
           <button type="button" class="flash-float-btn flash-lang-btn" id="card-lang-btn" aria-label="Elegir idioma en frente" title="Idioma en frente">
             <i class="fas fa-language" aria-hidden="true"></i>
@@ -6896,6 +6903,41 @@
         if (ev.target === modal) close();
       });
     }
+  })();
+</script>
+<script id="repa-mute-script">
+  (() => {
+    const KEY = 'repa_muted_v1';
+    const btn = document.getElementById('card-mute-btn');
+    let muted = false;
+    try { muted = localStorage.getItem(KEY) === '1'; } catch (_) {}
+    const apply = () => {
+      window.repaAudioMuted = muted;
+      if (btn) {
+        btn.classList.toggle('is-active', muted);
+        btn.setAttribute('aria-pressed', String(muted));
+        btn.title = muted ? 'Activar sonido' : 'Silenciar audios';
+        btn.innerHTML = muted
+          ? '<i class="fas fa-volume-mute" aria-hidden="true"></i>'
+          : '<i class="fas fa-volume-up" aria-hidden="true"></i>';
+      }
+      document.querySelectorAll('audio').forEach((a) => { a.muted = muted; });
+    };
+    if (btn) {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        muted = !muted;
+        try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch (_) {}
+        apply();
+      });
+    }
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (window.repaAudioMuted) this.muted = true;
+      else this.muted = false;
+      return origPlay.apply(this, arguments);
+    };
+    apply();
   })();
 </script>
 <script id="repa-hover-enter-click">

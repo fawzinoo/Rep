@@ -13860,7 +13860,7 @@ button,
       return new Blob(parts, { type: 'application/pdf' });
     };
 
-    const buildPackVideo = async (items, logoImg, onProgress, isCancelled) => {
+    const buildPackVideo = async (items, logoImg, onProgress, isCancelled, packTitle = 'Frutas') => {
       const VIDEO_SIZE = 1024;
       const cvs = document.createElement('canvas');
       cvs.width = VIDEO_SIZE;
@@ -13954,9 +13954,183 @@ button,
       const chunks = [];
       let activeEntry = prepared[0];
       let transition = null;
+      let introState = null;
       let recording = true;
       let frameTimer = 0;
       let etaTimer = 0;
+
+      const INTRO_STARS = Array.from({ length: 48 }, (_, i) => {
+        const s1 = Math.sin(i * 12.9898) * 43758.5453;
+        const s2 = Math.sin(i * 78.233 + 1.5) * 24634.6345;
+        const s3 = Math.sin(i * 39.425 + 4.2) * 19532.1234;
+        return {
+          x: s1 - Math.floor(s1),
+          y: s2 - Math.floor(s2),
+          r: 0.9 + (s3 - Math.floor(s3)) * 2.0,
+          phase: (i * 1.37) % (Math.PI * 2),
+          gold: i % 3 === 0
+        };
+      });
+
+      const easeOutCubic = (v) => 1 - Math.pow(1 - Math.max(0, Math.min(1, v)), 3);
+      const easeOutBack = (v) => {
+        const x = Math.max(0, Math.min(1, v));
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const rangeP = (p, a, b) => Math.max(0, Math.min(1, (p - a) / (b - a)));
+
+      const drawIntroFrame = (targetCtx, w, h, p) => {
+        targetCtx.save();
+        const bg = targetCtx.createRadialGradient(w * 0.5, h * 0.42, w * 0.04, w * 0.5, h * 0.5, w * 0.78);
+        bg.addColorStop(0, '#1e293b');
+        bg.addColorStop(0.52, '#0f172a');
+        bg.addColorStop(1, '#020617');
+        targetCtx.fillStyle = bg;
+        targetCtx.fillRect(0, 0, w, h);
+
+        // Estrellas galácticas suaves con parpadeo sutil
+        for (let i = 0; i < INTRO_STARS.length; i++) {
+          const st = INTRO_STARS[i];
+          const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p * Math.PI * 3.2 + st.phase));
+          targetCtx.globalAlpha = twinkle * (st.gold ? 0.85 : 0.55);
+          targetCtx.fillStyle = st.gold ? '#fde68a' : '#e2e8f0';
+          targetCtx.beginPath();
+          targetCtx.arc(st.x * w, st.y * h, st.r * (w / 720), 0, Math.PI * 2);
+          targetCtx.fill();
+        }
+        targetCtx.globalAlpha = 1;
+
+        // Halo dorado detrás del logo
+        const logoCx = w * 0.5;
+        const logoCy = h * 0.37;
+        const haloP = easeOutCubic(rangeP(p, 0, 0.42));
+        const haloR = w * (0.24 + 0.04 * Math.sin(p * Math.PI));
+        const halo = targetCtx.createRadialGradient(logoCx, logoCy, w * 0.02, logoCx, logoCy, haloR);
+        halo.addColorStop(0, `rgba(251, 191, 36, ${0.32 * haloP})`);
+        halo.addColorStop(0.5, `rgba(217, 119, 6, ${0.12 * haloP})`);
+        halo.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        targetCtx.fillStyle = halo;
+        targetCtx.beginPath();
+        targetCtx.arc(logoCx, logoCy, haloR, 0, Math.PI * 2);
+        targetCtx.fill();
+
+        // Anillo orbital sutil expandiéndose al entrar
+        const ringP = rangeP(p, 0.04, 0.52);
+        if (ringP > 0 && ringP < 1) {
+          targetCtx.save();
+          targetCtx.globalAlpha = (1 - ringP) * 0.55;
+          targetCtx.strokeStyle = '#fbbf24';
+          targetCtx.lineWidth = Math.max(2, w * 0.003);
+          targetCtx.beginPath();
+          targetCtx.arc(logoCx, logoCy, w * (0.11 + 0.14 * easeOutCubic(ringP)), 0, Math.PI * 2);
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+
+        // 1. Logo f.webp (0.00 - 0.30)
+        const logoP = rangeP(p, 0, 0.30);
+        if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0 && logoP > 0) {
+          const box = Math.round(w * 0.21);
+          const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
+          const dw = ratio >= 1 ? box : box * ratio;
+          const dh = ratio >= 1 ? box / ratio : box;
+          const scale = 0.65 + 0.35 * easeOutBack(logoP);
+          targetCtx.save();
+          targetCtx.globalAlpha = easeOutCubic(logoP);
+          targetCtx.translate(logoCx, logoCy);
+          targetCtx.scale(scale, scale);
+          targetCtx.shadowColor = 'rgba(251, 191, 36, 0.45)';
+          targetCtx.shadowBlur = Math.round(w * 0.028);
+          targetCtx.drawImage(logoImg, -dw / 2, -dh / 2, dw, dh);
+          targetCtx.restore();
+        }
+
+        // 2. Nombre Pr. Faouzi El Hilali (0.22 - 0.50)
+        const nameP = easeOutCubic(rangeP(p, 0.22, 0.50));
+        if (nameP > 0) {
+          const nameSize = Math.round(w * 0.056);
+          const prText = 'Pr.';
+          const restText = ' Faouzi El Hilali';
+          targetCtx.save();
+          targetCtx.globalAlpha = nameP;
+          targetCtx.font = `700 ${nameSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+          const prW = targetCtx.measureText(prText).width;
+          targetCtx.font = `600 ${nameSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+          const restW = targetCtx.measureText(restText).width;
+          const startX = (w - (prW + restW)) / 2;
+          const yPos = h * 0.565 + (1 - nameP) * (h * 0.024);
+          targetCtx.textAlign = 'left';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+          targetCtx.shadowBlur = Math.round(w * 0.014);
+          targetCtx.font = `700 ${nameSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+          targetCtx.fillStyle = '#f43f5e';
+          targetCtx.fillText(prText, startX, yPos);
+          targetCtx.font = `600 ${nameSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+          targetCtx.fillStyle = '#fef3c7';
+          targetCtx.fillText(restText, startX + prW, yPos);
+          targetCtx.restore();
+        }
+
+        // 3. Línea dorada animada desde el centro (0.35 - 0.62)
+        const lineP = easeOutCubic(rangeP(p, 0.35, 0.62));
+        if (lineP > 0) {
+          const halfW = w * 0.22 * lineP;
+          const lineY = h * 0.625;
+          const grad = targetCtx.createLinearGradient(w * 0.5 - halfW, lineY, w * 0.5 + halfW, lineY);
+          grad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+          grad.addColorStop(0.25, '#fbbf24');
+          grad.addColorStop(0.5, '#fef3c7');
+          grad.addColorStop(0.75, '#fbbf24');
+          grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+          targetCtx.save();
+          targetCtx.fillStyle = grad;
+          targetCtx.fillRect(w * 0.5 - halfW, lineY - Math.max(1.5, h * 0.0022), halfW * 2, Math.max(3, h * 0.0044));
+          targetCtx.restore();
+        }
+
+        // 4. Subtítulo Español A1 · Tema (0.48 - 0.72)
+        const subP = easeOutCubic(rangeP(p, 0.48, 0.72));
+        if (subP > 0) {
+          const subSize = Math.round(w * 0.026);
+          const subText = `ESPAÑOL A1  ·  ${String(packTitle || 'FRUTAS').toUpperCase()}`;
+          targetCtx.save();
+          targetCtx.globalAlpha = subP;
+          targetCtx.font = `600 ${subSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.fillStyle = '#fde68a';
+          targetCtx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+          targetCtx.shadowBlur = Math.round(w * 0.008);
+          targetCtx.fillText(subText, w * 0.5, h * 0.675 + (1 - subP) * (h * 0.012), w * 0.85);
+          targetCtx.restore();
+        }
+
+        targetCtx.restore();
+      };
+
+      const playIntroChime = () => {
+        if (!audioCtx || !dest) return;
+        const now = audioCtx.currentTime + 0.08;
+        const freqs = [523.25, 659.25, 783.99];
+        freqs.forEach((f, idx) => {
+          try {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(f, now + idx * 0.06);
+            g.gain.setValueAtTime(0.0001, now + idx * 0.06);
+            g.gain.linearRampToValueAtTime(0.055, now + idx * 0.06 + 0.03);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.06 + 1.4);
+            osc.connect(g);
+            g.connect(dest);
+            osc.start(now + idx * 0.06);
+            osc.stop(now + idx * 0.06 + 1.5);
+          } catch (_) {}
+        });
+      };
 
       const drawTransformed = (source, scale, offsetX) => {
         if (!source) return;
@@ -13968,6 +14142,11 @@ button,
       };
 
       const renderFrame = () => {
+        if (introState) {
+          const p = Math.min(1, (performance.now() - introState.start) / introState.duration);
+          drawIntroFrame(ctx, cvs.width, cvs.height, p);
+          return;
+        }
         if (transition) {
           const w = cvs.width;
           const h = cvs.height;
@@ -14047,18 +14226,18 @@ button,
       });
 
       const resolvedMime = recorder.mimeType || mime || 'video/webm';
+      const introMs = 3200;
       const transitionMs = 560;
       const leadInMs = 500;
       const pauseAfterMs = 2200;
 
-      const slideDurationMs = (entry, idx) => {
-        const tr = idx > 0 ? transitionMs : 0;
+      const slideDurationMs = (entry) => {
         if (entry && entry.audioBuffer && audioCtx && dest) {
-          return tr + leadInMs + Math.round((entry.audioBuffer.duration || 1.5) * 1000) + pauseAfterMs;
+          return transitionMs + leadInMs + Math.round((entry.audioBuffer.duration || 1.5) * 1000) + pauseAfterMs;
         }
-        return tr + 2400;
+        return transitionMs + 2400;
       };
-      const totalGenMs = prepared.reduce((acc, e, idx) => acc + slideDurationMs(e, idx), 0);
+      const totalGenMs = introMs + prepared.reduce((acc, e) => acc + slideDurationMs(e), 0);
       const genStartAt = performance.now();
       const fmtEta = (ms) => {
         const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -14069,16 +14248,23 @@ button,
         }
         return `${sec} s`;
       };
+      let inIntro = true;
       let curSlideIdx = 0;
       let curSlideLabel = prepared[0]?.label || '';
       const updateGenStatus = () => {
         const elapsed = performance.now() - genStartAt;
         const remMs = Math.max(0, totalGenMs - elapsed);
         const pct = 45 + Math.min(1, totalGenMs > 0 ? elapsed / totalGenMs : 1) * 55;
-        onProgress(pct, `Generando ${curSlideIdx + 1}/${prepared.length} · falta ~${fmtEta(remMs)}`);
+        if (inIntro) {
+          onProgress(pct, `Generando intro · falta ~${fmtEta(remMs)}`);
+        } else {
+          onProgress(pct, `Generando ${curSlideIdx + 1}/${prepared.length} · falta ~${fmtEta(remMs)}`);
+        }
       };
 
+      introState = { start: performance.now(), duration: introMs };
       recorder.start(250);
+      playIntroChime();
       renderFrame();
       frameTimer = setInterval(() => {
         if (recording) renderFrame();
@@ -14088,15 +14274,25 @@ button,
 
       let recordedCount = 0;
       try {
+        await sleep(introMs);
+        introState = null;
+        inIntro = false;
+        let introEndCanvas = null;
+        if (!isCancelled()) {
+          introEndCanvas = document.createElement('canvas');
+          introEndCanvas.width = cvs.width;
+          introEndCanvas.height = cvs.height;
+          drawIntroFrame(introEndCanvas.getContext('2d'), cvs.width, cvs.height, 1);
+        }
         for (let i = 0; i < prepared.length; i++) {
           if (isCancelled()) break;
-          const prevEntry = i > 0 ? prepared[i - 1] : null;
+          const prevCanvas = i > 0 ? prepared[i - 1]?.cardCanvas : introEndCanvas;
           activeEntry = prepared[i];
           curSlideIdx = i;
           curSlideLabel = activeEntry.label;
-          if (prevEntry && prevEntry.cardCanvas && activeEntry.cardCanvas) {
+          if (prevCanvas && activeEntry.cardCanvas) {
             transition = {
-              from: prevEntry.cardCanvas,
+              from: prevCanvas,
               to: activeEntry.cardCanvas,
               start: performance.now(),
               duration: transitionMs
@@ -14260,7 +14456,7 @@ button,
       setBusyUi('Cargando tarjetas y audios...');
       try {
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo(), ensureSigFont()]);
-        const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag);
+        const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag, activeTitle);
         if (!result) {
           resetModalUi('Descarga cancelada. Lo ya descargado queda guardado en caché para reanudar.');
           return;

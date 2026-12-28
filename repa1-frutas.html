@@ -3524,6 +3524,10 @@
         <button type="button" class="repa-modal-btn" id="repa-share-native" style="background: linear-gradient(135deg, #25D366 0%, #128C7E 100%) !important; border: 1.5px solid #bbf7d0 !important; color: #ffffff !important;"><i class="fas fa-share-alt" aria-hidden="true"></i> Compartir</button>
         <button type="button" class="repa-modal-btn" id="repa-share-download" style="background: rgba(251, 191, 36, 0.16) !important; border: 1.5px solid #d97706 !important; color: #fef3c7 !important;"><i class="fas fa-download" aria-hidden="true"></i> Guardar</button>
       </div>
+      <div id="repa-share-format-picker" hidden style="display: none; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; padding: 8px; border-radius: 12px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(251, 191, 36, 0.45);">
+        <button type="button" class="repa-modal-btn" id="repa-share-save-png" style="background: rgba(251, 191, 36, 0.16) !important; border: 1.5px solid #d97706 !important; color: #fef3c7 !important;"><i class="fas fa-file-image" aria-hidden="true"></i> PNG</button>
+        <button type="button" class="repa-modal-btn" id="repa-share-save-pdf" style="background: rgba(239, 68, 68, 0.18) !important; border: 1.5px solid #f87171 !important; color: #fee2e2 !important;"><i class="fas fa-file-pdf" aria-hidden="true"></i> PDF</button>
+      </div>
       <div class="repa-modal-actions" style="grid-template-columns: 1fr;">
         <button type="button" class="repa-modal-btn repa-modal-btn--cancel" id="repa-share-close" style="background: rgba(255,255,255,0.08) !important; border: 1.5px solid #94a3b8 !important; color: #fef3c7 !important;">Cerrar</button>
       </div>
@@ -6932,13 +6936,135 @@
     const modal = document.getElementById('repa-share-modal');
     const canvas = document.getElementById('repa-share-canvas');
     const nativeBtn = document.getElementById('repa-share-native');
-    const fbBtn = document.getElementById('repa-share-fb');
     const dlBtn = document.getElementById('repa-share-download');
+    const formatPicker = document.getElementById('repa-share-format-picker');
+    const savePngBtn = document.getElementById('repa-share-save-png');
+    const savePdfBtn = document.getElementById('repa-share-save-pdf');
     const closeBtn = document.getElementById('repa-share-close');
     if (!btn || !modal || !canvas) return;
     const ctx = canvas.getContext('2d');
+    const LOGO_URL = 'https://fawzinoo.github.io/Fotos/f.webp';
+    const logoImg = new Image();
+    logoImg.crossOrigin = 'anonymous';
+    let logoLoaded = false;
+    let logoFailed = false;
     let currentLabel = '';
     let currentBlob = null;
+    let drawSeq = 0;
+    let pendingLogoDraw = null;
+
+    const setFormatPickerOpen = (open) => {
+      if (!formatPicker) return;
+      formatPicker.hidden = !open;
+      formatPicker.style.display = open ? 'grid' : 'none';
+      if (dlBtn) dlBtn.setAttribute('aria-expanded', String(open));
+    };
+
+    const makeSlug = () => (currentLabel || 'fruta')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'fruta';
+
+    const triggerDownload = (url, filename, shouldRevoke) => {
+      const a = document.createElement('a');
+      a.download = filename;
+      a.href = url;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (shouldRevoke) {
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1500);
+      }
+    };
+
+    const canvasToPdfBlob = (cvs) => {
+      const dataUrl = cvs.toDataURL('image/jpeg', 0.92);
+      const b64 = dataUrl.split(',')[1] || '';
+      const bin = atob(b64);
+      const jpgBytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) jpgBytes[i] = bin.charCodeAt(i);
+
+      const enc = new TextEncoder();
+      const parts = [];
+      let offset = 0;
+      const pushBytes = (u8) => { parts.push(u8); offset += u8.length; };
+      const pushStr = (s) => pushBytes(enc.encode(s));
+
+      const pageSize = 600;
+      const contentStr = `q ${pageSize} 0 0 ${pageSize} 0 0 cm /Im0 Do Q`;
+      const contentBytes = enc.encode(contentStr);
+      const offsets = [0];
+
+      pushStr('%PDF-1.4\n');
+      pushBytes(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+
+      offsets[1] = offset;
+      pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+      offsets[2] = offset;
+      pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+
+      offsets[3] = offset;
+      pushStr(`3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Im0 4 0 R >> >> /MediaBox [0 0 ${pageSize} ${pageSize}] /Contents 5 0 R >>\nendobj\n`);
+
+      offsets[4] = offset;
+      pushStr(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${cvs.width} /Height ${cvs.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpgBytes.length} >>\nstream\n`);
+      pushBytes(jpgBytes);
+      pushStr('\nendstream\nendobj\n');
+
+      offsets[5] = offset;
+      pushStr(`5 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n`);
+      pushBytes(contentBytes);
+      pushStr('\nendstream\nendobj\n');
+
+      const xrefOffset = offset;
+      pushStr('xref\n0 6\n0000000000 65535 f \n');
+      for (let i = 1; i <= 5; i++) {
+        pushStr(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
+      }
+      pushStr(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+      return new Blob(parts, { type: 'application/pdf' });
+    };
+
+    const drawLogoAndFinalize = (seq) => {
+      if (seq !== drawSeq) return;
+      if (logoLoaded && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+        const box = 112;
+        const margin = 28;
+        const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
+        const dw = ratio >= 1 ? box : box * ratio;
+        const dh = ratio >= 1 ? box / ratio : box;
+        const dx = canvas.width - margin - dw;
+        const dy = margin;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 12;
+        ctx.drawImage(logoImg, dx, dy, dw, dh);
+        ctx.restore();
+      }
+      try {
+        canvas.toBlob((blob) => {
+          if (seq === drawSeq) currentBlob = blob;
+        }, 'image/png');
+      } catch (_) {}
+    };
+
+    logoImg.onload = () => {
+      logoLoaded = true;
+      if (typeof pendingLogoDraw === 'function') {
+        const fn = pendingLogoDraw;
+        pendingLogoDraw = null;
+        fn();
+      }
+    };
+    logoImg.onerror = () => {
+      logoFailed = true;
+      pendingLogoDraw = null;
+    };
+    logoImg.src = LOGO_URL;
 
     const getCurrentLabel = () => {
       const art = (document.getElementById('card-article')?.textContent || '').trim();
@@ -6948,6 +7074,8 @@
     };
 
     const drawCardImage = (src, label) => {
+      const seq = ++drawSeq;
+      pendingLogoDraw = null;
       currentLabel = label;
       currentBlob = null;
       ctx.fillStyle = '#0f172a';
@@ -6955,6 +7083,7 @@
       const im = new Image();
       im.crossOrigin = 'anonymous';
       im.onload = () => {
+        if (seq !== drawSeq) return;
         const s = Math.min(im.naturalWidth, im.naturalHeight);
         const sx = (im.naturalWidth - s) / 2;
         const sy = (im.naturalHeight - s) / 2;
@@ -6975,18 +7104,23 @@
         ctx.shadowBlur = 14;
         ctx.fillText(label, 512, 970, 940);
         ctx.shadowBlur = 0;
-        try {
-          canvas.toBlob((blob) => { currentBlob = blob; }, 'image/png');
-        } catch (_) {}
+        drawLogoAndFinalize(seq);
+        if (!logoLoaded && !logoFailed) {
+          pendingLogoDraw = () => drawLogoAndFinalize(seq);
+        }
       };
       im.src = src;
     };
 
-    const close = () => { modal.hidden = true; };
+    const close = () => {
+      setFormatPickerOpen(false);
+      modal.hidden = true;
+    };
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const src = document.getElementById('card-img')?.getAttribute('src') || '';
       const label = getCurrentLabel();
+      setFormatPickerOpen(false);
       modal.hidden = false;
       if (src) drawCardImage(src, label);
     });
@@ -6994,16 +7128,33 @@
     modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
 
     if (dlBtn) {
-      dlBtn.addEventListener('click', () => {
-        const slug = (currentLabel || 'fruta').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      dlBtn.setAttribute('aria-expanded', 'false');
+      dlBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setFormatPickerOpen(formatPicker ? formatPicker.hidden : false);
+      });
+    }
+    if (savePngBtn) {
+      savePngBtn.addEventListener('click', () => {
+        const slug = makeSlug();
         try {
-          const a = document.createElement('a');
-          a.download = `${slug || 'fruta'}.png`;
-          a.href = currentBlob ? URL.createObjectURL(currentBlob) : canvas.toDataURL('image/png');
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          if (currentBlob) {
+            triggerDownload(URL.createObjectURL(currentBlob), `${slug}.png`, true);
+          } else {
+            triggerDownload(canvas.toDataURL('image/png'), `${slug}.png`, false);
+          }
         } catch (_) {}
+        setFormatPickerOpen(false);
+      });
+    }
+    if (savePdfBtn) {
+      savePdfBtn.addEventListener('click', () => {
+        const slug = makeSlug();
+        try {
+          const pdfBlob = canvasToPdfBlob(canvas);
+          triggerDownload(URL.createObjectURL(pdfBlob), `${slug}.pdf`, true);
+        } catch (_) {}
+        setFormatPickerOpen(false);
       });
     }
     if (nativeBtn) {
@@ -7027,19 +7178,6 @@
         const imgUrl = document.getElementById('card-img')?.getAttribute('src') || '';
         const msg = imgUrl ? `${text}\n${imgUrl}` : text;
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
-      });
-    }
-    if (fbBtn) {
-      fbBtn.addEventListener('click', async () => {
-        try {
-          if (currentBlob && navigator.clipboard && window.ClipboardItem) {
-            await navigator.clipboard.write([new ClipboardItem({ 'image/png': currentBlob })]);
-          }
-        } catch (_) {}
-        const imgUrl = document.getElementById('card-img')?.getAttribute('src') || 'https://fawzinoo.github.io/Rep/repa1-frutas.html';
-        const u = encodeURIComponent(imgUrl);
-        const quote = encodeURIComponent(`${currentLabel} — Repaso de Español A1`);
-        window.open(`https://www.facebook.com/sharer/sharer.php?u=${u}&quote=${quote}`, '_blank', 'noopener');
       });
     }
   })();

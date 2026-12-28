@@ -7355,12 +7355,12 @@
       }) || '';
 
       const recCanvas = document.createElement('canvas');
-      recCanvas.width = cvs.width;
-      recCanvas.height = cvs.height;
+      recCanvas.width = 720;
+      recCanvas.height = 720;
       const recCtx = recCanvas.getContext('2d');
-      recCtx.drawImage(cvs, 0, 0);
+      recCtx.drawImage(cvs, 0, 0, recCanvas.width, recCanvas.height);
 
-      const stream = recCanvas.captureStream(30);
+      const stream = recCanvas.captureStream(20);
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       let audioCtx = null;
       let audioBuffer = null;
@@ -7395,15 +7395,24 @@
         }
       }
 
-      const opts = mime ? { mimeType: mime } : undefined;
-      const recorder = opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+      const createRecorder = (st, mimeType) => {
+        const withBitrate = {
+          videoBitsPerSecond: 650000,
+          audioBitsPerSecond: 64000
+        };
+        if (mimeType) withBitrate.mimeType = mimeType;
+        try { return new MediaRecorder(st, withBitrate); } catch (_) {}
+        try { return mimeType ? new MediaRecorder(st, { mimeType }) : new MediaRecorder(st); } catch (_) {}
+        return new MediaRecorder(st);
+      };
+      const recorder = createRecorder(stream, mime);
       const chunks = [];
       let rafId = 0;
       let recording = true;
 
       const drawLoop = () => {
         if (!recording) return;
-        recCtx.drawImage(cvs, 0, 0);
+        recCtx.drawImage(cvs, 0, 0, recCanvas.width, recCanvas.height);
         rafId = requestAnimationFrame(drawLoop);
       };
 

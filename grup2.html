@@ -13795,17 +13795,49 @@ button,
       const recorder = opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
       const chunks = [];
       let activeEntry = prepared[0];
+      let transition = null;
       let recording = true;
       let rafId = 0;
 
+      const drawScaled = (source, scale, alpha) => {
+        if (!source || alpha <= 0) return;
+        const w = cvs.width;
+        const h = cvs.height;
+        const dw = w * scale;
+        const dh = h * scale;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        ctx.restore();
+      };
+
+      const renderFrame = () => {
+        if (transition) {
+          const t = Math.min(1, (performance.now() - transition.start) / transition.duration);
+          const ease = 1 - Math.pow(1 - t, 3);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(0, 0, cvs.width, cvs.height);
+          drawScaled(transition.from, 1 + 0.03 * ease, 1 - ease);
+          drawScaled(transition.to, 1.04 - 0.04 * ease, ease);
+          if (t >= 1) {
+            const doneTo = transition.to;
+            transition = null;
+            if (doneTo) ctx.drawImage(doneTo, 0, 0);
+          }
+          return;
+        }
+        if (activeEntry && activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
+      };
+
       const drawLoop = () => {
         if (!recording) return;
-        if (activeEntry && activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
+        renderFrame();
         rafId = requestAnimationFrame(drawLoop);
       };
 
       const cleanup = () => {
         recording = false;
+        transition = null;
         if (rafId) cancelAnimationFrame(rafId);
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
@@ -13819,6 +13851,7 @@ button,
       });
 
       const resolvedMime = recorder.mimeType || mime || 'video/webm';
+      const transitionMs = 420;
       const leadInMs = 350;
       const pauseAfterMs = 900;
       recorder.start();
@@ -13827,9 +13860,24 @@ button,
       try {
         for (let i = 0; i < prepared.length; i++) {
           if (isCancelled()) break;
+          const prevEntry = i > 0 ? prepared[i - 1] : null;
           activeEntry = prepared[i];
-          if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
-          onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
+          if (prevEntry && prevEntry.cardCanvas && activeEntry.cardCanvas) {
+            transition = {
+              from: prevEntry.cardCanvas,
+              to: activeEntry.cardCanvas,
+              start: performance.now(),
+              duration: transitionMs
+            };
+            onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
+            await sleep(transitionMs);
+            if (isCancelled()) break;
+            transition = null;
+          } else {
+            transition = null;
+            if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
+            onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
+          }
           if (activeEntry.audioBuffer && audioCtx && dest) {
             await sleep(leadInMs);
             if (isCancelled()) break;

@@ -13351,6 +13351,46 @@ button,
     background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 60%, #fde68a 100%);
     transition: width 0.2s ease;
   }
+  .g2p-layout-wrap {
+    margin-bottom: 12px;
+    padding: 8px 10px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+  }
+  .g2p-layout-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #fcd34d;
+    margin-bottom: 7px;
+  }
+  .g2p-layout-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+  }
+  .g2p-layout-btn {
+    height: 34px;
+    border-radius: 10px;
+    border: 1.5px solid rgba(148, 163, 184, 0.45);
+    background: rgba(15, 23, 42, 0.65);
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .g2p-layout-btn.is-active {
+    background: rgba(251, 191, 36, 0.22);
+    border-color: #fbbf24;
+    color: #fef3c7;
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.25);
+  }
+  .g2p-layout-btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .g2p-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -13394,6 +13434,14 @@ button,
     <h2 id="grup2-pack-title">Descargar Frutas</h2>
     <p id="grup2-pack-status">Elige el formato para descargar todas las tarjetas.</p>
     <div id="grup2-pack-progress" hidden><div id="grup2-pack-progress-fill"></div></div>
+    <div class="g2p-layout-wrap">
+      <span class="g2p-layout-label">Fotos por página (PDF)</span>
+      <div class="g2p-layout-row" role="group" aria-label="Fotos por página en PDF">
+        <button type="button" class="g2p-layout-btn is-active" data-pdf-per-page="1" aria-pressed="true">1 / pág</button>
+        <button type="button" class="g2p-layout-btn" data-pdf-per-page="4" aria-pressed="false">4 / pág</button>
+        <button type="button" class="g2p-layout-btn" data-pdf-per-page="9" aria-pressed="false">9 / pág</button>
+      </div>
+    </div>
     <div class="g2p-actions">
       <button type="button" class="g2p-btn" id="grup2-pack-pdf"><i class="fas fa-file-pdf" aria-hidden="true"></i> PDF</button>
       <button type="button" class="g2p-btn" id="grup2-pack-mp4"><i class="fas fa-film" aria-hidden="true"></i> MP4</button>
@@ -13412,6 +13460,7 @@ button,
     const pdfBtn = document.getElementById('grup2-pack-pdf');
     const mp4Btn = document.getElementById('grup2-pack-mp4');
     const closeBtn = document.getElementById('grup2-pack-close');
+    const layoutBtns = Array.from(modal.querySelectorAll('.g2p-layout-btn'));
     if (!modal || !pdfBtn || !mp4Btn || !closeBtn) return;
 
     const itemsCache = new Map();
@@ -13420,6 +13469,25 @@ button,
     let activeTitle = 'Frutas';
     let busy = false;
     let cancelFlag = false;
+    let pdfPerPage = 1;
+
+    const setLayoutDisabled = (disabled) => {
+      layoutBtns.forEach((b) => { b.disabled = disabled; });
+    };
+
+    layoutBtns.forEach((b) => {
+      b.addEventListener('click', () => {
+        if (busy) return;
+        const val = Number(b.dataset.pdfPerPage);
+        if (val !== 1 && val !== 4 && val !== 9) return;
+        pdfPerPage = val;
+        layoutBtns.forEach((other) => {
+          const active = Number(other.dataset.pdfPerPage) === pdfPerPage;
+          other.classList.toggle('is-active', active);
+          other.setAttribute('aria-pressed', String(active));
+        });
+      });
+    });
 
     const makeSlug = (s) => String(s || 'pack')
       .toLowerCase()
@@ -13439,6 +13507,7 @@ button,
       cancelFlag = false;
       pdfBtn.disabled = false;
       mp4Btn.disabled = false;
+      setLayoutDisabled(false);
       closeBtn.textContent = 'Cerrar';
       if (progWrap) progWrap.hidden = true;
       if (progFill) progFill.style.width = '0%';
@@ -13450,6 +13519,7 @@ button,
       cancelFlag = false;
       pdfBtn.disabled = true;
       mp4Btn.disabled = true;
+      setLayoutDisabled(true);
       closeBtn.textContent = 'Cancelar';
       setProgress(0, msg);
     };
@@ -13744,29 +13814,70 @@ button,
 
     pdfBtn.addEventListener('click', async () => {
       if (busy) return;
+      const perPage = (pdfPerPage === 4 || pdfPerPage === 9) ? pdfPerPage : 1;
       setBusyUi('Cargando tarjetas...');
       try {
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo()]);
-        const cvs = document.createElement('canvas');
-        cvs.width = 1024;
-        cvs.height = 1024;
-        const ctx = cvs.getContext('2d');
+        const cardCvs = document.createElement('canvas');
+        cardCvs.width = 1024;
+        cardCvs.height = 1024;
+        const cardCtx = cardCvs.getContext('2d');
         const pages = [];
-        for (let i = 0; i < items.length; i++) {
-          if (cancelFlag) {
-            resetModalUi('Descarga cancelada.');
-            return;
+        let pageSize = 1024;
+
+        if (perPage === 1) {
+          for (let i = 0; i < items.length; i++) {
+            if (cancelFlag) {
+              resetModalUi('Descarga cancelada.');
+              return;
+            }
+            const it = items[i];
+            setProgress((i / items.length) * 95, `Generando página ${i + 1}/${items.length}: ${it.label}`);
+            const img = await loadImageCors(it.image);
+            drawFruitCard(cardCtx, img, logoImg, it.label);
+            pages.push(dataUrlToBytes(cardCvs.toDataURL('image/jpeg', 0.9)));
           }
-          const it = items[i];
-          setProgress((i / items.length) * 95, `Generando página ${i + 1}/${items.length}: ${it.label}`);
-          const img = await loadImageCors(it.image);
-          drawFruitCard(ctx, img, logoImg, it.label);
-          pages.push(dataUrlToBytes(cvs.toDataURL('image/jpeg', 0.9)));
+        } else {
+          const cols = perPage === 4 ? 2 : 3;
+          const pad = perPage === 4 ? 36 : 32;
+          const gap = perPage === 4 ? 28 : 20;
+          pageSize = 1500;
+          const cellSize = (pageSize - pad * 2 - gap * (cols - 1)) / cols;
+          const pageCvs = document.createElement('canvas');
+          pageCvs.width = pageSize;
+          pageCvs.height = pageSize;
+          const pageCtx = pageCvs.getContext('2d');
+          const totalPages = Math.ceil(items.length / perPage);
+
+          for (let p = 0; p < totalPages; p++) {
+            pageCtx.fillStyle = '#ffffff';
+            pageCtx.fillRect(0, 0, pageSize, pageSize);
+            const slice = items.slice(p * perPage, (p + 1) * perPage);
+            for (let j = 0; j < slice.length; j++) {
+              if (cancelFlag) {
+                resetModalUi('Descarga cancelada.');
+                return;
+              }
+              const idx = p * perPage + j;
+              const it = slice[j];
+              setProgress((idx / items.length) * 95, `Página ${p + 1}/${totalPages} · ${idx + 1}/${items.length}: ${it.label}`);
+              const img = await loadImageCors(it.image);
+              drawFruitCard(cardCtx, img, logoImg, it.label);
+              const col = j % cols;
+              const row = Math.floor(j / cols);
+              const dx = pad + col * (cellSize + gap);
+              const dy = pad + row * (cellSize + gap);
+              pageCtx.drawImage(cardCvs, dx, dy, cellSize, cellSize);
+            }
+            pages.push(dataUrlToBytes(pageCvs.toDataURL('image/jpeg', 0.9)));
+          }
         }
+
         setProgress(100, 'Guardando PDF...');
-        const pdfBlob = buildMultiPagePdf(pages, 1024, 1024);
-        triggerDownload(pdfBlob, `${makeSlug(activeTitle)}-repaso.pdf`);
-        resetModalUi(`PDF listo (${pages.length} tarjetas).`);
+        const pdfBlob = buildMultiPagePdf(pages, pageSize, pageSize);
+        const suffix = perPage === 1 ? '' : `-${perPage}x`;
+        triggerDownload(pdfBlob, `${makeSlug(activeTitle)}-repaso${suffix}.pdf`);
+        resetModalUi(`PDF listo (${pages.length} ${pages.length === 1 ? 'página' : 'páginas'} · ${items.length} tarjetas).`);
       } catch (err) {
         resetModalUi(`Error: ${err && err.message ? err.message : 'no se pudo generar el PDF'}.`);
       }

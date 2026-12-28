@@ -7407,18 +7407,17 @@
       };
       const recorder = createRecorder(stream, mime);
       const chunks = [];
-      let rafId = 0;
+      let frameTimer = 0;
       let recording = true;
 
-      const drawLoop = () => {
+      const drawFrame = () => {
         if (!recording) return;
         recCtx.drawImage(cvs, 0, 0, recCanvas.width, recCanvas.height);
-        rafId = requestAnimationFrame(drawLoop);
       };
 
       const cleanup = () => {
         recording = false;
-        if (rafId) cancelAnimationFrame(rafId);
+        if (frameTimer) { clearInterval(frameTimer); frameTimer = 0; }
         if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
@@ -7446,7 +7445,8 @@
       });
 
       recorder.start(250);
-      drawLoop();
+      drawFrame();
+      frameTimer = setInterval(drawFrame, 42);
 
       try {
         if (audioSource && audioCtx && audioBuffer) {

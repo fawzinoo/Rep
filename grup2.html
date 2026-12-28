@@ -13955,7 +13955,7 @@ button,
       let activeEntry = prepared[0];
       let transition = null;
       let recording = true;
-      let rafId = 0;
+      let frameTimer = 0;
       let etaTimer = 0;
 
       const drawTransformed = (source, scale, offsetX) => {
@@ -14029,17 +14029,11 @@ button,
         if (activeEntry && activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
       };
 
-      const drawLoop = () => {
-        if (!recording) return;
-        renderFrame();
-        rafId = requestAnimationFrame(drawLoop);
-      };
-
       const cleanup = () => {
         recording = false;
         transition = null;
         if (etaTimer) { clearInterval(etaTimer); etaTimer = 0; }
-        if (rafId) cancelAnimationFrame(rafId);
+        if (frameTimer) { clearInterval(frameTimer); frameTimer = 0; }
         if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
@@ -14085,7 +14079,10 @@ button,
       };
 
       recorder.start(250);
-      drawLoop();
+      renderFrame();
+      frameTimer = setInterval(() => {
+        if (recording) renderFrame();
+      }, 42);
       updateGenStatus();
       etaTimer = setInterval(updateGenStatus, 1000);
 
@@ -14104,13 +14101,15 @@ button,
               start: performance.now(),
               duration: transitionMs
             };
+            renderFrame();
             updateGenStatus();
             await sleep(transitionMs);
             if (isCancelled()) break;
             transition = null;
+            renderFrame();
           } else {
             transition = null;
-            if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
+            renderFrame();
             updateGenStatus();
           }
           recordedCount = i + 1;

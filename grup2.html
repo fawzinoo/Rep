@@ -13861,11 +13861,12 @@ button,
     };
 
     const buildPackVideo = async (items, logoImg, onProgress, isCancelled) => {
+      const VIDEO_SIZE = 720;
       const cvs = document.createElement('canvas');
-      cvs.width = 1024;
-      cvs.height = 1024;
+      cvs.width = VIDEO_SIZE;
+      cvs.height = VIDEO_SIZE;
       if (typeof MediaRecorder === 'undefined' || !cvs.captureStream) {
-        throw new Error('Tu navegador no permite grabar vídeo.');
+        throw new Error('Tu navegador no permite generar vídeo.');
       }
       const candidates = [
         'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
@@ -13885,38 +13886,47 @@ button,
         try { await audioCtx.resume(); } catch (_) {}
       }
 
-      const prepared = [];
-      for (let i = 0; i < items.length; i++) {
-        if (isCancelled()) {
-          if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
-          return null;
+      const prepared = new Array(items.length);
+      let nextIdx = 0;
+      let doneCount = 0;
+      const concurrency = Math.min(6, items.length);
+      const worker = async () => {
+        while (true) {
+          if (isCancelled()) return;
+          const idx = nextIdx++;
+          if (idx >= items.length) return;
+          const it = items[idx];
+          const imgRes = await loadImageCached(it.image);
+          const cardCanvas = document.createElement('canvas');
+          cardCanvas.width = VIDEO_SIZE;
+          cardCanvas.height = VIDEO_SIZE;
+          drawFruitCard(cardCanvas.getContext('2d'), imgRes.img, logoImg, it.label, 0, 0, VIDEO_SIZE, VIDEO_SIZE);
+          let audioBuffer = null;
+          let audFromCache = false;
+          if (audioCtx && it.audioUrl) {
+            try {
+              const audRes = await loadAudioCached(it.audioUrl);
+              audFromCache = audRes.fromCache;
+              if (audRes.arr) {
+                audioBuffer = await audioCtx.decodeAudioData(audRes.arr);
+              }
+            } catch (_) {}
+          }
+          prepared[idx] = { label: it.label, cardCanvas, audioBuffer };
+          doneCount++;
+          const tag = (imgRes.fromCache && (!it.audioUrl || audFromCache)) ? ' (caché)' : '';
+          onProgress((doneCount / items.length) * 45, `Descargando ${doneCount}/${items.length}${tag}: ${it.label}`);
         }
-        const it = items[i];
-        const imgRes = await loadImageCached(it.image);
-        const img = imgRes.img;
-        const cardCanvas = document.createElement('canvas');
-        cardCanvas.width = 1024;
-        cardCanvas.height = 1024;
-        drawFruitCard(cardCanvas.getContext('2d'), img, logoImg, it.label, 0, 0, 1024, 1024);
-        let audioBuffer = null;
-        let audFromCache = false;
-        if (audioCtx && it.audioUrl) {
-          try {
-            const audRes = await loadAudioCached(it.audioUrl);
-            audFromCache = audRes.fromCache;
-            if (audRes.arr) {
-              audioBuffer = await audioCtx.decodeAudioData(audRes.arr);
-            }
-          } catch (_) {}
-        }
-        const tag = (imgRes.fromCache && (!it.audioUrl || audFromCache)) ? ' (caché)' : '';
-        onProgress(((i + 1) / items.length) * 45, `Preparando ${i + 1}/${items.length}${tag}: ${it.label}`);
-        prepared.push({ label: it.label, cardCanvas, audioBuffer });
+      };
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      if (isCancelled()) {
+        if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
+        return null;
       }
 
       const ctx = cvs.getContext('2d');
       if (prepared[0]?.cardCanvas) ctx.drawImage(prepared[0].cardCanvas, 0, 0);
-      const stream = cvs.captureStream(30);
+      const stream = cvs.captureStream(20);
       let dest = null;
       let keepAliveOsc = null;
       if (audioCtx) {
@@ -13930,13 +13940,23 @@ button,
         dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
       }
 
-      const opts = mime ? { mimeType: mime } : undefined;
-      const recorder = opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+      const createRecorder = (st, mimeType) => {
+        const withBitrate = {
+          videoBitsPerSecond: 650000,
+          audioBitsPerSecond: 64000
+        };
+        if (mimeType) withBitrate.mimeType = mimeType;
+        try { return new MediaRecorder(st, withBitrate); } catch (_) {}
+        try { return mimeType ? new MediaRecorder(st, { mimeType }) : new MediaRecorder(st); } catch (_) {}
+        return new MediaRecorder(st);
+      };
+      const recorder = createRecorder(stream, mime);
       const chunks = [];
       let activeEntry = prepared[0];
       let transition = null;
       let recording = true;
       let rafId = 0;
+      let etaTimer = 0;
 
       const drawScaled = (source, scale, alpha) => {
         if (!source || alpha <= 0) return;
@@ -13977,6 +13997,7 @@ button,
       const cleanup = () => {
         recording = false;
         transition = null;
+        if (etaTimer) { clearInterval(etaTimer); etaTimer = 0; }
         if (rafId) cancelAnimationFrame(rafId);
         if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
@@ -13986,7 +14007,7 @@ button,
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const stopped = new Promise((resolve, reject) => {
         recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
-        recorder.onerror = (ev) => reject(ev.error || new Error('Error grabando vídeo'));
+        recorder.onerror = (ev) => reject(ev.error || new Error('Error generando vídeo'));
         recorder.onstop = () => resolve();
       });
 
@@ -13994,8 +14015,38 @@ button,
       const transitionMs = 420;
       const leadInMs = 500;
       const pauseAfterMs = 2200;
+
+      const slideDurationMs = (entry, idx) => {
+        const tr = idx > 0 ? transitionMs : 0;
+        if (entry && entry.audioBuffer && audioCtx && dest) {
+          return tr + leadInMs + Math.round((entry.audioBuffer.duration || 1.5) * 1000) + pauseAfterMs;
+        }
+        return tr + 2400;
+      };
+      const totalGenMs = prepared.reduce((acc, e, idx) => acc + slideDurationMs(e, idx), 0);
+      const genStartAt = performance.now();
+      const fmtEta = (ms) => {
+        const sec = Math.max(0, Math.ceil(ms / 1000));
+        if (sec >= 60) {
+          const m = Math.floor(sec / 60);
+          const s = sec % 60;
+          return s > 0 ? `${m} min ${s} s` : `${m} min`;
+        }
+        return `${sec} s`;
+      };
+      let curSlideIdx = 0;
+      let curSlideLabel = prepared[0]?.label || '';
+      const updateGenStatus = () => {
+        const elapsed = performance.now() - genStartAt;
+        const remMs = Math.max(0, totalGenMs - elapsed);
+        const pct = 45 + Math.min(1, totalGenMs > 0 ? elapsed / totalGenMs : 1) * 55;
+        onProgress(pct, `Generando ${curSlideIdx + 1}/${prepared.length} · falta ~${fmtEta(remMs)} (${curSlideLabel})`);
+      };
+
       recorder.start(250);
       drawLoop();
+      updateGenStatus();
+      etaTimer = setInterval(updateGenStatus, 1000);
 
       let recordedCount = 0;
       try {
@@ -14003,6 +14054,8 @@ button,
           if (isCancelled()) break;
           const prevEntry = i > 0 ? prepared[i - 1] : null;
           activeEntry = prepared[i];
+          curSlideIdx = i;
+          curSlideLabel = activeEntry.label;
           if (prevEntry && prevEntry.cardCanvas && activeEntry.cardCanvas) {
             transition = {
               from: prevEntry.cardCanvas,
@@ -14010,14 +14063,14 @@ button,
               start: performance.now(),
               duration: transitionMs
             };
-            onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
+            updateGenStatus();
             await sleep(transitionMs);
             if (isCancelled()) break;
             transition = null;
           } else {
             transition = null;
             if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
-            onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
+            updateGenStatus();
           }
           recordedCount = i + 1;
           if (activeEntry.audioBuffer && audioCtx && dest) {

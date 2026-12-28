@@ -13304,7 +13304,7 @@ button,
   #grup2-pack-modal {
     position: fixed;
     inset: 0;
-    z-index: 9999;
+    z-index: 10002;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -13357,7 +13357,7 @@ button,
     position: fixed;
     right: 20px;
     bottom: 20px;
-    z-index: 9998;
+    z-index: 10001;
     width: 62px;
     height: 62px;
     padding: 0;
@@ -13526,6 +13526,44 @@ button,
     border: 1.5px solid #94a3b8;
     color: #fef3c7;
   }
+  #grup2-pack-topic-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9996;
+    background: #0f172a;
+  }
+  #grup2-pack-topic-overlay[hidden] {
+    display: none !important;
+  }
+  #grup2-pack-topic-iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+    background: #0f172a;
+  }
+  #grup2-pack-topic-back {
+    position: fixed;
+    left: 16px;
+    bottom: 20px;
+    z-index: 9997;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1.5px solid #fbbf24;
+    background: linear-gradient(145deg, rgba(15, 23, 42, 0.94) 0%, rgba(30, 41, 59, 0.94) 100%);
+    color: #fef3c7;
+    font-family: "Outfit", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), 0 0 14px rgba(251, 191, 36, 0.25);
+    -webkit-tap-highlight-color: transparent;
+  }
+  #grup2-pack-topic-back:active { transform: scale(0.96); }
 </style>
 <div id="grup2-pack-modal" role="dialog" aria-modal="true" aria-labelledby="grup2-pack-title" hidden>
   <div class="g2p-card">
@@ -13558,6 +13596,10 @@ button,
     <span id="grup2-pack-mini-kind">MP4</span>
   </span>
 </button>
+<div id="grup2-pack-topic-overlay" hidden>
+  <iframe id="grup2-pack-topic-iframe" title="Tema abierto mientras se genera la descarga"></iframe>
+  <button type="button" id="grup2-pack-topic-back"><i class="fas fa-arrow-left" aria-hidden="true"></i> Portada</button>
+</div>
 <script id="grup2-pack-export-script">
   (() => {
     const LOGO_URL = 'https://fawzinoo.github.io/Fotos/f.webp';
@@ -13574,6 +13616,9 @@ button,
     const miniRing = document.getElementById('grup2-pack-mini-ring');
     const miniPctEl = document.getElementById('grup2-pack-mini-pct');
     const miniKindEl = document.getElementById('grup2-pack-mini-kind');
+    const topicOverlay = document.getElementById('grup2-pack-topic-overlay');
+    const topicIframe = document.getElementById('grup2-pack-topic-iframe');
+    const topicBackBtn = document.getElementById('grup2-pack-topic-back');
     const RING_C = 2 * Math.PI * 25;
     const layoutBtns = Array.from(modal.querySelectorAll('.g2p-layout-btn'));
     if (!modal || !pdfBtn || !mp4Btn || !closeBtn) return;
@@ -14835,6 +14880,31 @@ button,
 
     if (minBtn) minBtn.addEventListener('click', minimizeModal);
     if (miniFab) miniFab.addEventListener('click', restoreModal);
+
+    if (topicBackBtn && topicOverlay && topicIframe) {
+      topicBackBtn.addEventListener('click', () => {
+        topicOverlay.hidden = true;
+        topicIframe.src = 'about:blank';
+      });
+    }
+
+    document.addEventListener('click', (ev) => {
+      if (!busy || !topicOverlay || !topicIframe) return;
+      if (ev.target && ev.target.closest && ev.target.closest('#grup2-pack-modal, #grup2-pack-mini-fab, .repa-cover-dl-btn, #grup2-pack-topic-back')) return;
+      const link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!link) return;
+      if (link.target && link.target.toLowerCase() === '_blank') return;
+      const rawHref = link.getAttribute('href') || '';
+      if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) return;
+      let targetUrl;
+      try { targetUrl = new URL(link.href, location.href); } catch (_) { return; }
+      if (targetUrl.origin !== location.origin) return;
+      if (!/\.html($|[?#])/i.test(targetUrl.pathname)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      topicIframe.src = targetUrl.href;
+      topicOverlay.hidden = false;
+    }, true);
 
     document.querySelectorAll('.repa-cover-dl-btn').forEach((btn) => {
       btn.addEventListener('click', (ev) => {

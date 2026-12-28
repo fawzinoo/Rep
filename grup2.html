@@ -11633,17 +11633,25 @@
                 // Permitir que otros scripts disparen la comprobación manual
                 window.__forceAccessGateCheck = checkAccessAndPrompt;
 
-                // Recargar la página automáticamente cada 2 minutos (sin mostrar overlay de carga)
-                setTimeout(function () {
-                    try {
-                        if (sessionStorage.getItem('dialog_users_open') === 'true') {
-                            sessionStorage.setItem('dialog_users_restore_after_reload', 'true');
-                            sessionStorage.setItem('dialog_users_reload_in_progress', 'true');
+                // Recargar la página automáticamente cada 2 minutos (posponiendo si se está descargando/viendo el modal)
+                const scheduleAutoReload = function (delayMs) {
+                    setTimeout(function () {
+                        const packModal = document.getElementById('grup2-pack-modal');
+                        if (window.__grup2PackBusy || (packModal && !packModal.hidden)) {
+                            scheduleAutoReload(15000);
+                            return;
                         }
-                        sessionStorage.setItem('auto_reload_flag', 'true');
-                    } catch (_) { }
-                    location.reload();
-                }, 120000); // 120000 ms = 2 minutos
+                        try {
+                            if (sessionStorage.getItem('dialog_users_open') === 'true') {
+                                sessionStorage.setItem('dialog_users_restore_after_reload', 'true');
+                                sessionStorage.setItem('dialog_users_reload_in_progress', 'true');
+                            }
+                            sessionStorage.setItem('auto_reload_flag', 'true');
+                        } catch (_) { }
+                        location.reload();
+                    }, delayMs);
+                };
+                scheduleAutoReload(120000); // 120000 ms = 2 minutos
             });
         })();
     </script>
@@ -13505,6 +13513,7 @@ button,
 
     const resetModalUi = (msg) => {
       busy = false;
+      window.__grup2PackBusy = false;
       cancelFlag = false;
       pdfBtn.disabled = false;
       mp4Btn.disabled = false;
@@ -13517,12 +13526,132 @@ button,
 
     const setBusyUi = (msg) => {
       busy = true;
+      window.__grup2PackBusy = true;
       cancelFlag = false;
       pdfBtn.disabled = true;
       mp4Btn.disabled = true;
       setLayoutDisabled(true);
       closeBtn.textContent = 'Cancelar';
       setProgress(0, msg);
+    };
+
+    window.addEventListener('beforeunload', (ev) => {
+      if (!busy) return;
+      ev.preventDefault();
+      ev.returnValue = '';
+    });
+
+    const IDB_NAME = 'grup2_pack_cache_v1';
+    const IDB_STORE = 'assets';
+    let idbPromise = null;
+    const openPackDb = () => {
+      if (idbPromise) return idbPromise;
+      idbPromise = new Promise((resolve) => {
+        if (typeof indexedDB === 'undefined') return resolve(null);
+        try {
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+      return idbPromise;
+    };
+    const cacheGet = async (key) => {
+      const db = await openPackDb();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result ?? null);
+          req.onerror = () => resolve(null);
+        } catch (_) { resolve(null); }
+      });
+    };
+    const cachePut = async (key, value) => {
+      const db = await openPackDb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (_) { resolve(); }
+      });
+    };
+    const cacheClear = async () => {
+      const db = await openPackDb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (_) { resolve(); }
+      });
+    };
+    const loadImageFromBlob = (blob) => new Promise((resolve) => {
+      if (!blob) return resolve(null);
+      const url = URL.createObjectURL(blob);
+      const im = new Image();
+      im.onload = () => {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+        resolve(im);
+      };
+      im.onerror = () => {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+        resolve(null);
+      };
+      im.src = url;
+    });
+    const loadImageCached = async (url) => {
+      if (!url) return { img: null, fromCache: false };
+      const key = 'img:' + url;
+      const cached = await cacheGet(key);
+      if (cached instanceof Blob) {
+        const im = await loadImageFromBlob(cached);
+        if (im) return { img: im, fromCache: true };
+      }
+      try {
+        const r = await fetch(url);
+        if (r.ok) {
+          const blob = await r.blob();
+          const im = await loadImageFromBlob(blob);
+          if (im) {
+            cachePut(key, blob).catch(() => {});
+            return { img: im, fromCache: false };
+          }
+        }
+      } catch (_) {}
+      const im = await loadImageCors(url);
+      return { img: im, fromCache: false };
+    };
+    const loadAudioCached = async (url) => {
+      if (!url) return { arr: null, fromCache: false };
+      const key = 'aud:' + url;
+      const cached = await cacheGet(key);
+      if (cached && cached.byteLength > 0) {
+        return { arr: cached.slice(0), fromCache: true };
+      }
+      try {
+        const r = await fetch(url);
+        if (r.ok) {
+          const arr = await r.arrayBuffer();
+          if (arr && arr.byteLength > 0) {
+            cachePut(key, arr.slice(0)).catch(() => {});
+            return { arr, fromCache: false };
+          }
+        }
+      } catch (_) {}
+      return { arr: null, fromCache: false };
     };
 
     const triggerDownload = (blob, filename) => {
@@ -13763,22 +13892,25 @@ button,
           return null;
         }
         const it = items[i];
-        onProgress((i / items.length) * 45, `Preparando ${i + 1}/${items.length}: ${it.label}`);
-        const img = await loadImageCors(it.image);
+        const imgRes = await loadImageCached(it.image);
+        const img = imgRes.img;
         const cardCanvas = document.createElement('canvas');
         cardCanvas.width = 1024;
         cardCanvas.height = 1024;
         drawFruitCard(cardCanvas.getContext('2d'), img, logoImg, it.label, 0, 0, 1024, 1024);
         let audioBuffer = null;
+        let audFromCache = false;
         if (audioCtx && it.audioUrl) {
           try {
-            const r = await fetch(it.audioUrl);
-            if (r.ok) {
-              const arr = await r.arrayBuffer();
-              audioBuffer = await audioCtx.decodeAudioData(arr);
+            const audRes = await loadAudioCached(it.audioUrl);
+            audFromCache = audRes.fromCache;
+            if (audRes.arr) {
+              audioBuffer = await audioCtx.decodeAudioData(audRes.arr);
             }
           } catch (_) {}
         }
+        const tag = (imgRes.fromCache && (!it.audioUrl || audFromCache)) ? ' (caché)' : '';
+        onProgress(((i + 1) / items.length) * 45, `Preparando ${i + 1}/${items.length}${tag}: ${it.label}`);
         prepared.push({ label: it.label, cardCanvas, audioBuffer });
       }
 
@@ -13865,6 +13997,7 @@ button,
       recorder.start(250);
       drawLoop();
 
+      let recordedCount = 0;
       try {
         for (let i = 0; i < prepared.length; i++) {
           if (isCancelled()) break;
@@ -13886,6 +14019,7 @@ button,
             if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
             onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
           }
+          recordedCount = i + 1;
           if (activeEntry.audioBuffer && audioCtx && dest) {
             await sleep(leadInMs);
             if (isCancelled()) break;
@@ -13923,9 +14057,20 @@ button,
         cleanup();
       }
 
-      if (isCancelled()) return null;
       const ext = resolvedMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
-      return { blob: new Blob(chunks, { type: resolvedMime }), ext };
+      if (isCancelled()) {
+        if (recordedCount >= 1 && chunks.length > 0) {
+          return {
+            blob: new Blob(chunks, { type: resolvedMime }),
+            ext,
+            partial: true,
+            count: recordedCount,
+            total: prepared.length
+          };
+        }
+        return null;
+      }
+      return { blob: new Blob(chunks, { type: resolvedMime }), ext, partial: false, count: prepared.length, total: prepared.length };
     };
 
     const openModal = (href, title) => {
@@ -13997,7 +14142,7 @@ button,
             setProgress((idx / items.length) * 95, perPage === 1
               ? `Generando página ${idx + 1}/${items.length}: ${it.label}`
               : `Página ${p + 1}/${totalPages} · ${idx + 1}/${items.length}: ${it.label}`);
-            const img = await loadImageCors(it.image);
+            const { img } = await loadImageCached(it.image);
             const col = j % cols;
             const row = Math.floor(j / cols);
             const dx = startX + col * (cellW + gap);
@@ -14024,10 +14169,16 @@ button,
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo(), ensureSigFont()]);
         const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag);
         if (!result) {
-          resetModalUi('Descarga cancelada.');
+          resetModalUi('Descarga cancelada. Lo ya descargado queda guardado en caché para reanudar.');
+          return;
+        }
+        if (result.partial) {
+          triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso-parcial-${result.count}de${result.total}.${result.ext}`);
+          resetModalUi(`Parcial guardado (${result.count}/${result.total}). La caché queda lista para reanudar.`);
           return;
         }
         triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso.${result.ext}`);
+        cacheClear().catch(() => {});
         resetModalUi(`Vídeo ${result.ext.toUpperCase()} listo (${items.length} tarjetas).`);
       } catch (err) {
         resetModalUi(`Error: ${err && err.message ? err.message : 'no se pudo generar el vídeo'}.`);

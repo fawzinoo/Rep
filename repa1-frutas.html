@@ -2856,6 +2856,48 @@
           .repa-card-frame .flash-people-btn { top: auto !important; bottom: 146px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-timing-btn { top: auto !important; bottom: 180px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 214px !important; left: 8px !important; right: auto !important; }
+          .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 214px !important; left: 8px !important; right: auto !important; display: none; background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%) !important; border-color: #ffe4e6 !important; color: #ffffff !important; box-shadow: 0 0 12px rgba(244, 63, 94, 0.55), 0 4px 10px rgba(190, 18, 60, 0.35) !important; }
+          .repa-card-frame .flash-stop-btn i { color: #ffffff !important; }
+          .repa-play-vprogress {
+            position: absolute;
+            z-index: 6;
+            left: 25px;
+            bottom: 46px;
+            width: 10px;
+            height: 158px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.72);
+            border: 1.5px solid #d97706;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 6px rgba(0, 0, 0, 0.45);
+            overflow: hidden;
+            pointer-events: none;
+            display: none;
+          }
+          .repa-play-vprogress__fill {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 0%;
+            border-radius: 999px;
+            background: linear-gradient(0deg, #d97706 0%, #fbbf24 55%, #fef3c7 100%);
+            box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+            transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+          }
+          .repa-card-frame.is-play-session .flash-lang-btn,
+          .repa-card-frame.is-play-session .flash-timing-btn,
+          .repa-card-frame.is-play-session .flash-people-btn,
+          .repa-card-frame.is-play-session .flash-star-btn,
+          .repa-card-frame.is-play-session .flash-audio-btn,
+          .repa-card-frame.is-play-session .flash-auto-btn {
+            display: none !important;
+          }
+          .repa-card-frame.is-play-session .flash-stop-btn {
+            display: inline-flex !important;
+          }
+          .repa-card-frame.is-play-session .repa-play-vprogress {
+            display: block !important;
+          }
           .repa-grid img {
       aspect-ratio: 1 / 1;
       width: 100%;
@@ -2871,6 +2913,8 @@
             .repa-card-frame .flash-people-btn { top: auto !important; bottom: 164px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-timing-btn { top: auto !important; bottom: 202px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 240px !important; left: 6px !important; right: auto !important; }
+            .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 240px !important; left: 6px !important; right: auto !important; }
+            .repa-play-vprogress { left: 26px; bottom: 50px; height: 180px; }
           }
           .repa-card-frame .flash-auto-btn {
             background: rgba(254, 243, 199, 0.94) !important;
@@ -3085,6 +3129,12 @@
           </button>
           <button type="button" class="flash-float-btn flash-playall-btn" id="card-playall-btn" aria-label="Reproducir todas las tarjetas" title="Reproducir todas">
             <i class="fas fa-play" aria-hidden="true"></i>
+          </button>
+          <div class="repa-play-vprogress" id="repa-play-vprogress" role="progressbar" aria-label="Progreso de reproducción" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="repa-play-vprogress__fill" id="repa-play-vprogress-fill"></div>
+          </div>
+          <button type="button" class="flash-float-btn flash-stop-btn" id="card-stop-btn" aria-label="Detener reproducción" title="Detener reproducción">
+            <i class="fas fa-stop" aria-hidden="true"></i>
           </button>
           <button type="button" class="flash-float-btn flash-lang-btn" id="card-lang-btn" aria-label="Elegir idioma en frente" title="Idioma en frente">
             <i class="fas fa-language" aria-hidden="true"></i>
@@ -4070,6 +4120,7 @@
       let autoFlipTimer = null;
       let autoFlipPhase = 'photo'; // 'photo' | 'back'
       let playAllActive = false;
+      let playSessionActive = false;
       let playAllTimer = null;
       let playAllPhase = 'photo'; // 'photo' | 'back'
       let listPlayAllActive = false;
@@ -4151,8 +4202,40 @@
       const cardAudioBtnEl = document.getElementById('card-audio-btn');
       const cardAutoBtnEl = document.getElementById('card-auto-btn');
       const cardPlayAllBtnEl = document.getElementById('card-playall-btn');
+      const cardStopBtnEl = document.getElementById('card-stop-btn');
+      const cardFramePlayEl = document.getElementById('repa-card-frame');
+      const playVProgressEl = document.getElementById('repa-play-vprogress');
+      const playVProgressFillEl = document.getElementById('repa-play-vprogress-fill');
+      const updatePlayVProgress = () => {
+        if (!playVProgressEl || !playVProgressFillEl) return;
+        const list = getFilteredItems();
+        const total = list.length;
+        const current = total > 0 ? Math.min(total, Math.max(1, currentListPos + 1)) : 0;
+        const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+        playVProgressFillEl.style.height = pct + '%';
+        playVProgressEl.setAttribute('aria-valuenow', String(pct));
+        playVProgressEl.title = current + '/' + total;
+      };
+      const syncPlaySessionUI = () => {
+        if (cardFramePlayEl) cardFramePlayEl.classList.toggle('is-play-session', playSessionActive);
+        if (playSessionActive) updatePlayVProgress();
+      };
+      const pausePlayAll = ({ pausePlayer = false } = {}) => {
+        playAllActive = false;
+        if (playAllTimer) { clearTimeout(playAllTimer); playAllTimer = null; }
+        if (cardPlayAllBtnEl) {
+          cardPlayAllBtnEl.classList.remove('is-active');
+          cardPlayAllBtnEl.title = 'Reanudar reproducción';
+          cardPlayAllBtnEl.innerHTML = '<i class="fas fa-play" aria-hidden="true"></i>';
+        }
+        if (pausePlayer) {
+          try { player.pause(); player.currentTime = 0; } catch (_) {}
+        }
+        syncPlaySessionUI();
+      };
       const stopPlayAll = ({ pausePlayer = false } = {}) => {
         playAllActive = false;
+        playSessionActive = false;
         if (playAllTimer) { clearTimeout(playAllTimer); playAllTimer = null; }
         if (cardPlayAllBtnEl) {
           cardPlayAllBtnEl.classList.remove('is-active');
@@ -4162,6 +4245,7 @@
         if (pausePlayer) {
           try { player.pause(); player.currentTime = 0; } catch (_) {}
         }
+        syncPlaySessionUI();
       };
       const runPlayAllCurrentCard = () => {
         if (!playAllActive || showingDone || mode !== 'cards') { stopPlayAll({ pausePlayer: false }); return; }
@@ -4203,11 +4287,13 @@
         stopAudioLoop({ pausePlayer: false });
         stopAutoFlip({ pausePlayer: false });
         playAllActive = true;
+        playSessionActive = true;
         if (cardPlayAllBtnEl) {
           cardPlayAllBtnEl.classList.add('is-active');
           cardPlayAllBtnEl.title = 'Pausar reproducción';
           cardPlayAllBtnEl.innerHTML = '<i class="fas fa-pause" aria-hidden="true"></i>';
         }
+        syncPlaySessionUI();
         showToast('Reproducción automática');
         runPlayAllCurrentCard();
       };
@@ -4612,6 +4698,7 @@
           resetBtn.disabled = !hasProgress;
           resetBtn.title = hasProgress ? 'Reiniciar repaso' : 'Todavía no hay progreso';
         }
+        if (playSessionActive) updatePlayVProgress();
       };
 
       const getActiveCardItem = () => {
@@ -5182,7 +5269,7 @@
       if (stopPlayConfirmBtn) {
         stopPlayConfirmBtn.addEventListener('click', () => {
           closeStopPlayModal();
-          if (playAllActive) stopPlayAll({ pausePlayer: true });
+          if (playAllActive || playSessionActive) stopPlayAll({ pausePlayer: true });
           if (listPlayAllActive) stopListPlayAll({ pausePlayer: true });
         });
       }
@@ -5390,11 +5477,18 @@
         cardPlayAllBtnEl.addEventListener('click', (ev) => {
           ev.stopPropagation();
           if (playAllActive) {
-            stopPlayAll({ pausePlayer: true });
+            pausePlayAll({ pausePlayer: true });
             showToast('Reproducción en pausa');
           } else {
             startPlayAll();
           }
+        });
+      }
+      if (cardStopBtnEl) {
+        cardStopBtnEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          stopPlayAll({ pausePlayer: true });
+          showToast('Reproducción detenida');
         });
       }
       if (cardAutoBtnEl) {
@@ -6090,20 +6184,6 @@
       const saved = localStorage.getItem(KEY);
       if (saved === 'ar' || saved === 'fr' || saved === 'en' || saved === 'none') lang = saved;
     } catch (_) {}
-    const syncDefaultSpeedForMode = () => {
-      try {
-        if (localStorage.getItem('repa_timing_prefs_v1')) return;
-      } catch (_) {}
-      if (lang !== 'none') {
-        window.repaPlayFlipDelayMs = 6000;
-        window.repaPlayNextDelayMs = 7000;
-      } else {
-        window.repaPlayFlipDelayMs = 1500;
-        window.repaPlayNextDelayMs = 2000;
-      }
-    };
-    syncDefaultSpeedForMode();
-
     const img = document.getElementById('card-img');
     const photoSlide = img ? img.parentElement : null;
     let overlay = document.getElementById('repa-front-word');
@@ -6154,7 +6234,6 @@
 
     const syncWord = () => {
       document.body.classList.toggle('is-front-lang-active', lang !== 'none');
-      syncDefaultSpeedForMode();
       syncNextPeekWord();
       if (!overlay || !img) return;
       if (lang === 'none') {
@@ -6205,6 +6284,7 @@
           lang = 'none';
           try { localStorage.setItem(KEY, lang); } catch (_) {}
           syncWord();
+          window.dispatchEvent(new CustomEvent('repa-front-lang-change', { detail: { lang } }));
           syncLangBtn();
           highlightChoice();
           return;
@@ -6214,9 +6294,13 @@
       });
       modal.querySelectorAll('[data-front-lang]').forEach((b) => {
         b.addEventListener('click', () => {
+          const previousLang = lang;
           lang = b.getAttribute('data-front-lang') || 'none';
           try { localStorage.setItem(KEY, lang); } catch (_) {}
           syncWord();
+          if (lang !== previousLang) {
+            window.dispatchEvent(new CustomEvent('repa-front-lang-change', { detail: { lang } }));
+          }
           syncLangBtn();
           highlightChoice();
           close();
@@ -6244,35 +6328,40 @@
       slow:      { flipMs: 3500, nextMs: 4000 },
       very_slow: { flipMs: 6000, nextMs: 7000 }
     };
-    const loadPresetKey = () => {
+    const loadPhotoPreset = () => {
       try {
         const p = JSON.parse(localStorage.getItem(KEY) || '{}');
-        return (p.preset && PRESETS[p.preset]) ? p.preset : 'normal';
+        return (p.photoPreset && PRESETS[p.photoPreset]) ? p.photoPreset : 'normal';
       } catch (_) {
         return 'normal';
       }
     };
-    let currentPreset = loadPresetKey();
+    const selSpeed = document.getElementById('repa-timing-speed');
+    let currentPreset = 'normal';
     const applyPreset = (key) => {
       const cfg = PRESETS[key] || PRESETS.normal;
       currentPreset = PRESETS[key] ? key : 'normal';
       window.repaPlayFlipDelayMs = cfg.flipMs;
       window.repaPlayNextDelayMs = cfg.nextMs;
+      if (selSpeed) selSpeed.value = currentPreset;
     };
-    applyPreset(currentPreset);
+    const syncPresetForMode = () => {
+      applyPreset(document.body.classList.contains('is-front-lang-active') ? 'very_slow' : loadPhotoPreset());
+    };
+    syncPresetForMode();
+    window.addEventListener('repa-front-lang-change', syncPresetForMode);
 
     const btn = document.getElementById('card-timing-btn');
     const modal = document.getElementById('repa-timing-modal');
-    const selSpeed = document.getElementById('repa-timing-speed');
     const cancelBtn = document.getElementById('repa-timing-cancel');
     const saveBtn = document.getElementById('repa-timing-save');
-    const close = () => { if (modal) modal.hidden = true; };
+    const close = () => {
+      if (selSpeed) selSpeed.value = currentPreset;
+      if (modal) modal.hidden = true;
+    };
     if (btn && modal) {
       btn.addEventListener('click', () => {
-        if (selSpeed) {
-          const fm = Number(window.repaPlayFlipDelayMs) || 1500;
-          selSpeed.value = fm >= 6000 ? 'very_slow' : (fm >= 3500 ? 'slow' : (fm <= 1000 ? 'fast' : 'normal'));
-        }
+        if (selSpeed) selSpeed.value = currentPreset;
         modal.hidden = false;
       });
     }
@@ -6281,7 +6370,9 @@
       saveBtn.addEventListener('click', () => {
         const key = (selSpeed && PRESETS[selSpeed.value]) ? selSpeed.value : 'normal';
         applyPreset(key);
-        try { localStorage.setItem(KEY, JSON.stringify({ preset: key })); } catch (_) {}
+        if (!document.body.classList.contains('is-front-lang-active')) {
+          try { localStorage.setItem(KEY, JSON.stringify({ photoPreset: key })); } catch (_) {}
+        }
         close();
       });
     }

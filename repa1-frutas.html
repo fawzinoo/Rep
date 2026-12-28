@@ -7365,6 +7365,7 @@
       let audioCtx = null;
       let audioBuffer = null;
       let audioSource = null;
+      let keepAliveOsc = null;
 
       if (audioUrl && AudioCtx) {
         try {
@@ -7377,12 +7378,19 @@
             }
             audioBuffer = await audioCtx.decodeAudioData(arr);
             const dest = audioCtx.createMediaStreamDestination();
+            keepAliveOsc = audioCtx.createOscillator();
+            const silentGain = audioCtx.createGain();
+            silentGain.gain.value = 0.00001;
+            keepAliveOsc.connect(silentGain);
+            silentGain.connect(dest);
+            keepAliveOsc.start();
             audioSource = audioCtx.createBufferSource();
             audioSource.buffer = audioBuffer;
             audioSource.connect(dest);
             dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
           }
         } catch (_) {
+          if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (__) {} keepAliveOsc = null; }
           if (audioCtx) { try { audioCtx.close(); } catch (__) {} audioCtx = null; }
         }
       }
@@ -7402,6 +7410,7 @@
       const cleanup = () => {
         recording = false;
         if (rafId) cancelAnimationFrame(rafId);
+        if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
       };
@@ -7427,7 +7436,7 @@
         };
       });
 
-      recorder.start();
+      recorder.start(250);
       drawLoop();
 
       try {

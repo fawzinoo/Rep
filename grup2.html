@@ -13786,8 +13786,15 @@ button,
       if (prepared[0]?.cardCanvas) ctx.drawImage(prepared[0].cardCanvas, 0, 0);
       const stream = cvs.captureStream(30);
       let dest = null;
+      let keepAliveOsc = null;
       if (audioCtx) {
         dest = audioCtx.createMediaStreamDestination();
+        keepAliveOsc = audioCtx.createOscillator();
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0.00001;
+        keepAliveOsc.connect(silentGain);
+        silentGain.connect(dest);
+        keepAliveOsc.start();
         dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
       }
 
@@ -13839,6 +13846,7 @@ button,
         recording = false;
         transition = null;
         if (rafId) cancelAnimationFrame(rafId);
+        if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (_) {} });
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
       };
@@ -13854,7 +13862,7 @@ button,
       const transitionMs = 420;
       const leadInMs = 350;
       const pauseAfterMs = 900;
-      recorder.start();
+      recorder.start(250);
       drawLoop();
 
       try {

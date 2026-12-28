@@ -4515,7 +4515,27 @@
         }
       };
       if (playVProgressEl) {
-        const scrubFromClientY = (clientY) => {
+        let lastScrubbedIdx = -1;
+        const previewCardAtIndex = (idx, list) => {
+          if (idx === lastScrubbedIdx) return;
+          const item = list[idx];
+          if (!item) return;
+          lastScrubbedIdx = idx;
+          currentListPos = idx;
+          isFlipped = false;
+          if (cardImg && cardImg.getAttribute('src') !== item.image) {
+            cardImg.style.opacity = '1';
+            const photoSlide = cardImg.closest('.repa-slide--photo');
+            if (photoSlide) photoSlide.classList.remove('is-img-loading');
+            cardImg.src = item.image;
+            cardImg.alt = item.label;
+          }
+          const { article, word } = splitArticle(item.label);
+          if (cardArticle) cardArticle.textContent = article || '';
+          if (cardWord) cardWord.textContent = word || item.label;
+          scrollToSlide(false, true);
+        };
+        const scrubFromClientY = (clientY, livePreview = false) => {
           const list = getFilteredItems();
           const total = list.length;
           if (!total) return 0;
@@ -4525,6 +4545,7 @@
           playVScrubTargetIdx = idx;
           setPlayVProgressVisual(ratio * 100, (idx + 1) + '/' + total, total);
           playVProgressEl.setAttribute('aria-valuenow', String(idx + 1));
+          if (livePreview) previewCardAtIndex(idx, list);
           return idx;
         };
         playVProgressEl.addEventListener('pointerdown', (ev) => {
@@ -4532,24 +4553,26 @@
           ev.preventDefault();
           ev.stopPropagation();
           playVScrubbing = true;
+          lastScrubbedIdx = -1;
           playVProgressEl.classList.add('is-scrubbing');
           try { playVProgressEl.setPointerCapture(ev.pointerId); } catch (_) {}
-          scrubFromClientY(ev.clientY);
+          scrubFromClientY(ev.clientY, true);
         });
         playVProgressEl.addEventListener('pointermove', (ev) => {
           if (!playVScrubbing) return;
           ev.preventDefault();
           ev.stopPropagation();
-          scrubFromClientY(ev.clientY);
+          scrubFromClientY(ev.clientY, true);
         });
         const finishScrub = (ev, commit) => {
           if (!playVScrubbing) return;
           ev.stopPropagation();
           playVScrubbing = false;
+          lastScrubbedIdx = -1;
           playVProgressEl.classList.remove('is-scrubbing');
           try { playVProgressEl.releasePointerCapture(ev.pointerId); } catch (_) {}
           if (commit) {
-            const idx = scrubFromClientY(ev.clientY);
+            const idx = scrubFromClientY(ev.clientY, false);
             jumpToPlayVProgressIndex(idx);
           } else {
             updatePlayVProgress();

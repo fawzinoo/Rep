@@ -13562,45 +13562,53 @@ button,
       return parsed;
     };
 
-    const drawFruitCard = (ctx, img, logoImg, label) => {
-      const W = 1024;
-      const H = 1024;
+    const drawFruitCard = (ctx, img, logoImg, label, x = 0, y = 0, w = 1024, h = 1024) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(x, y, w, h);
       if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-        const s = Math.min(img.naturalWidth, img.naturalHeight);
-        const sx = (img.naturalWidth - s) / 2;
-        const sy = (img.naturalHeight - s) / 2;
-        ctx.drawImage(img, sx, sy, s, s, 0, 0, W, H);
+        const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+        const sw = w / scale;
+        const sh = h / scale;
+        const sx = (img.naturalWidth - sw) / 2;
+        const sy = (img.naturalHeight - sh) / 2;
+        ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
       }
-      const grad = ctx.createLinearGradient(0, 760, 0, 1024);
+      const footerH = Math.round(h * 0.24);
+      const grad = ctx.createLinearGradient(0, y + h - footerH, 0, y + h);
       grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
       grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.8)');
       grad.addColorStop(1, 'rgba(15, 23, 42, 0.96)');
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 760, W, 264);
+      ctx.fillRect(x, y + h - footerH, w, footerH);
+      const lineH = Math.max(2, Math.round(h * 0.004));
+      const lineY = y + h - Math.round(h * 0.115);
       ctx.fillStyle = '#d97706';
-      ctx.fillRect(0, 916, W, 4);
-      ctx.font = '800 68px system-ui, -apple-system, sans-serif';
+      ctx.fillRect(x, lineY, w, lineH);
+      const fontSize = Math.round(w * 0.068);
+      const textY = y + h - Math.round(h * 0.058);
+      ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fef3c7';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-      ctx.shadowBlur = 14;
-      ctx.fillText(label || '', 512, 970, 940);
+      ctx.shadowBlur = Math.round(w * 0.014);
+      ctx.fillText(label || '', x + w / 2, textY, Math.round(w * 0.92));
       ctx.shadowBlur = 0;
       if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-        const box = 112;
-        const margin = 28;
+        const box = Math.round(w * 0.11);
+        const margin = Math.round(w * 0.028);
         const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
         const dw = ratio >= 1 ? box : box * ratio;
         const dh = ratio >= 1 ? box / ratio : box;
-        ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-        ctx.shadowBlur = 12;
-        ctx.drawImage(logoImg, W - margin - dw, margin, dw, dh);
-        ctx.restore();
+        ctx.shadowBlur = Math.round(w * 0.012);
+        ctx.drawImage(logoImg, x + w - margin - dw, y + margin, dw, dh);
       }
+      ctx.restore();
     };
 
     const dataUrlToBytes = (dataUrl) => {
@@ -13618,8 +13626,9 @@ button,
       const pushBytes = (u8) => { parts.push(u8); offset += u8.length; };
       const pushStr = (s) => pushBytes(enc.encode(s));
 
-      const pageSize = 600;
-      const contentStr = `q ${pageSize} 0 0 ${pageSize} 0 0 cm /Im0 Do Q`;
+      const pageW = 595;
+      const pageH = 842;
+      const contentStr = `q ${pageW} 0 0 ${pageH} 0 0 cm /Im0 Do Q`;
       const contentBytes = enc.encode(contentStr);
       const totalPages = jpegPages.length;
       const totalObjs = 2 + totalPages * 3;
@@ -13643,7 +13652,7 @@ button,
         const jpgBytes = jpegPages[i];
 
         offsets[pageId] = offset;
-        pushStr(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /MediaBox [0 0 ${pageSize} ${pageSize}] /Contents ${contentId} 0 R >>\nendobj\n`);
+        pushStr(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /MediaBox [0 0 ${pageW} ${pageH}] /Contents ${contentId} 0 R >>\nendobj\n`);
 
         offsets[imgId] = offset;
         pushStr(`${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpgBytes.length} >>\nstream\n`);
@@ -13818,63 +13827,51 @@ button,
       setBusyUi('Cargando tarjetas...');
       try {
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo()]);
-        const cardCvs = document.createElement('canvas');
-        cardCvs.width = 1024;
-        cardCvs.height = 1024;
-        const cardCtx = cardCvs.getContext('2d');
+        const pageW = 1240;
+        const pageH = 1754;
+        const pageCvs = document.createElement('canvas');
+        pageCvs.width = pageW;
+        pageCvs.height = pageH;
+        const pageCtx = pageCvs.getContext('2d');
         const pages = [];
-        let pageSize = 1024;
 
-        if (perPage === 1) {
-          for (let i = 0; i < items.length; i++) {
+        const cols = perPage === 1 ? 1 : (perPage === 4 ? 2 : 3);
+        const pad = perPage === 1 ? 28 : 24;
+        const gap = perPage === 1 ? 0 : (perPage === 4 ? 20 : 16);
+        const cellW = Math.floor((pageW - pad * 2 - gap * (cols - 1)) / cols);
+        const cellH = Math.floor((pageH - pad * 2 - gap * (cols - 1)) / cols);
+        const gridW = cellW * cols + gap * (cols - 1);
+        const gridH = cellH * cols + gap * (cols - 1);
+        const startX = Math.round((pageW - gridW) / 2);
+        const startY = Math.round((pageH - gridH) / 2);
+        const totalPages = Math.ceil(items.length / perPage);
+
+        for (let p = 0; p < totalPages; p++) {
+          pageCtx.fillStyle = '#ffffff';
+          pageCtx.fillRect(0, 0, pageW, pageH);
+          const slice = items.slice(p * perPage, (p + 1) * perPage);
+          for (let j = 0; j < slice.length; j++) {
             if (cancelFlag) {
               resetModalUi('Descarga cancelada.');
               return;
             }
-            const it = items[i];
-            setProgress((i / items.length) * 95, `Generando página ${i + 1}/${items.length}: ${it.label}`);
+            const idx = p * perPage + j;
+            const it = slice[j];
+            setProgress((idx / items.length) * 95, perPage === 1
+              ? `Generando página ${idx + 1}/${items.length}: ${it.label}`
+              : `Página ${p + 1}/${totalPages} · ${idx + 1}/${items.length}: ${it.label}`);
             const img = await loadImageCors(it.image);
-            drawFruitCard(cardCtx, img, logoImg, it.label);
-            pages.push(dataUrlToBytes(cardCvs.toDataURL('image/jpeg', 0.9)));
+            const col = j % cols;
+            const row = Math.floor(j / cols);
+            const dx = startX + col * (cellW + gap);
+            const dy = startY + row * (cellH + gap);
+            drawFruitCard(pageCtx, img, logoImg, it.label, dx, dy, cellW, cellH);
           }
-        } else {
-          const cols = perPage === 4 ? 2 : 3;
-          const pad = perPage === 4 ? 36 : 32;
-          const gap = perPage === 4 ? 28 : 20;
-          pageSize = 1500;
-          const cellSize = (pageSize - pad * 2 - gap * (cols - 1)) / cols;
-          const pageCvs = document.createElement('canvas');
-          pageCvs.width = pageSize;
-          pageCvs.height = pageSize;
-          const pageCtx = pageCvs.getContext('2d');
-          const totalPages = Math.ceil(items.length / perPage);
-
-          for (let p = 0; p < totalPages; p++) {
-            pageCtx.fillStyle = '#ffffff';
-            pageCtx.fillRect(0, 0, pageSize, pageSize);
-            const slice = items.slice(p * perPage, (p + 1) * perPage);
-            for (let j = 0; j < slice.length; j++) {
-              if (cancelFlag) {
-                resetModalUi('Descarga cancelada.');
-                return;
-              }
-              const idx = p * perPage + j;
-              const it = slice[j];
-              setProgress((idx / items.length) * 95, `Página ${p + 1}/${totalPages} · ${idx + 1}/${items.length}: ${it.label}`);
-              const img = await loadImageCors(it.image);
-              drawFruitCard(cardCtx, img, logoImg, it.label);
-              const col = j % cols;
-              const row = Math.floor(j / cols);
-              const dx = pad + col * (cellSize + gap);
-              const dy = pad + row * (cellSize + gap);
-              pageCtx.drawImage(cardCvs, dx, dy, cellSize, cellSize);
-            }
-            pages.push(dataUrlToBytes(pageCvs.toDataURL('image/jpeg', 0.9)));
-          }
+          pages.push(dataUrlToBytes(pageCvs.toDataURL('image/jpeg', 0.9)));
         }
 
         setProgress(100, 'Guardando PDF...');
-        const pdfBlob = buildMultiPagePdf(pages, pageSize, pageSize);
+        const pdfBlob = buildMultiPagePdf(pages, pageW, pageH);
         const suffix = perPage === 1 ? '' : `-${perPage}x`;
         triggerDownload(pdfBlob, `${makeSlug(activeTitle)}-repaso${suffix}.pdf`);
         resetModalUi(`PDF listo (${pages.length} ${pages.length === 1 ? 'página' : 'páginas'} · ${items.length} tarjetas).`);

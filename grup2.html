@@ -14641,18 +14641,10 @@ button,
 
       const ext = resolvedMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
       if (isCancelled()) {
-        if (recordedCount >= 1 && chunks.length > 0) {
-          return {
-            blob: new Blob(chunks, { type: resolvedMime }),
-            ext,
-            partial: true,
-            count: recordedCount,
-            total: prepared.length
-          };
-        }
+        chunks.length = 0;
         return null;
       }
-      return { blob: new Blob(chunks, { type: resolvedMime }), ext, partial: false, count: prepared.length, total: prepared.length };
+      return { blob: new Blob(chunks, { type: resolvedMime }), ext };
     };
 
     const openModal = (href, title) => {
@@ -14748,6 +14740,7 @@ button,
           const slice = items.slice(p * perPage, (p + 1) * perPage);
           for (let j = 0; j < slice.length; j++) {
             if (cancelFlag) {
+              cacheClear().catch(() => {});
               resetModalUi('Descarga cancelada.');
               return;
             }
@@ -14783,12 +14776,8 @@ button,
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo(), ensureSigFont()]);
         const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag, activeTitle);
         if (!result) {
-          resetModalUi('Descarga cancelada. Lo ya descargado queda guardado en caché para reanudar.');
-          return;
-        }
-        if (result.partial) {
-          triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso-parcial-${result.count}de${result.total}.${result.ext}`);
-          resetModalUi(`Parcial guardado (${result.count}/${result.total}). La caché queda lista para reanudar.`);
+          cacheClear().catch(() => {});
+          resetModalUi('Descarga cancelada.');
           return;
         }
         triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso.${result.ext}`);

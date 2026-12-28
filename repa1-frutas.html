@@ -2878,6 +2878,15 @@
           .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 214px !important; left: 8px !important; right: auto !important; }
           .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 154px !important; left: 8px !important; right: auto !important; display: none; background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%) !important; border-color: #ffe4e6 !important; color: #ffffff !important; box-shadow: 0 0 12px rgba(244, 63, 94, 0.55), 0 4px 10px rgba(190, 18, 60, 0.35) !important; transform: scale(1) !important; }
           .repa-card-frame .flash-stop-btn i { color: #ffffff !important; }
+          .repa-card-frame .flash-playloop-btn { top: auto !important; bottom: 188px !important; left: 8px !important; right: auto !important; display: none; transform: scale(1) !important; }
+          .repa-card-frame .flash-playloop-btn.is-active {
+            background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%) !important;
+            border-color: #ffe4e6 !important;
+            color: #ffffff !important;
+            box-shadow: 0 0 12px rgba(244, 63, 94, 0.55), 0 4px 10px rgba(190, 18, 60, 0.35) !important;
+            transform: scale(1) !important;
+          }
+          .repa-card-frame .flash-playloop-btn.is-active i { color: #ffffff !important; }
           .repa-play-vprogress {
             position: absolute;
             z-index: 6;
@@ -2973,7 +2982,8 @@
           .repa-card-frame.is-play-session .flash-auto-btn {
             display: none !important;
           }
-          .repa-card-frame.is-play-session .flash-stop-btn {
+          .repa-card-frame.is-play-session .flash-stop-btn,
+          .repa-card-frame.is-play-session .flash-playloop-btn {
             display: inline-flex !important;
           }
           .repa-card-frame.is-play-session .repa-play-vprogress {
@@ -2995,6 +3005,7 @@
             .repa-card-frame .flash-timing-btn { top: auto !important; bottom: 202px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-lang-btn   { top: auto !important; bottom: 240px !important; left: 6px !important; right: auto !important; }
             .repa-card-frame .flash-stop-btn   { top: auto !important; bottom: 174px !important; left: 6px !important; right: auto !important; }
+            .repa-card-frame .flash-playloop-btn { top: auto !important; bottom: 214px !important; left: 6px !important; right: auto !important; }
             .repa-play-vprogress { left: 26px; bottom: 48px; height: 112px; }
           }
           .repa-card-frame .flash-auto-btn {
@@ -3306,7 +3317,8 @@
             #repa-card-menu.is-opening .repa-play-vprogress { animation-delay: 35ms; }
             #repa-card-menu.is-opening .flash-audio-btn,
             #repa-card-menu.is-opening .flash-stop-btn { animation-delay: 70ms; }
-            #repa-card-menu.is-opening .flash-star-btn { animation-delay: 105ms; }
+            #repa-card-menu.is-opening .flash-star-btn,
+            #repa-card-menu.is-opening .flash-playloop-btn { animation-delay: 105ms; }
             #repa-card-menu.is-opening .flash-people-btn { animation-delay: 140ms; }
             #repa-card-menu.is-opening .flash-timing-btn { animation-delay: 175ms; }
             #repa-card-menu.is-opening .flash-lang-btn { animation-delay: 210ms; }
@@ -3318,7 +3330,8 @@
             }
             #repa-card-menu.is-closing .flash-lang-btn { animation-delay: 0ms; }
             #repa-card-menu.is-closing .flash-timing-btn { animation-delay: 20ms; }
-            #repa-card-menu.is-closing .flash-people-btn { animation-delay: 40ms; }
+            #repa-card-menu.is-closing .flash-people-btn,
+            #repa-card-menu.is-closing .flash-playloop-btn { animation-delay: 40ms; }
             #repa-card-menu.is-closing .flash-star-btn,
             #repa-card-menu.is-closing .flash-stop-btn { animation-delay: 60ms; }
             #repa-card-menu.is-closing .flash-audio-btn,
@@ -3376,6 +3389,9 @@
           </div>
           <button type="button" class="flash-float-btn flash-stop-btn" id="card-stop-btn" aria-label="Detener reproducción" title="Detener reproducción">
             <i class="fas fa-stop" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="flash-float-btn flash-playloop-btn" id="card-playloop-btn" aria-label="Repetir ronda sin parar" aria-pressed="false" title="Repetir ronda">
+            <i class="fas fa-retweet" aria-hidden="true"></i>
           </button>
           <button type="button" class="flash-float-btn flash-lang-btn" id="card-lang-btn" aria-label="Elegir idioma en frente" title="Idioma en frente">
             <i class="fas fa-language" aria-hidden="true"></i>
@@ -4363,6 +4379,7 @@
       let autoFlipPhase = 'photo'; // 'photo' | 'back'
       let playAllActive = false;
       let playSessionActive = false;
+      let playAllLoopEnabled = false;
       let playAllTimer = null;
       let playAllPhase = 'photo'; // 'photo' | 'back'
       let listPlayAllActive = false;
@@ -4445,6 +4462,13 @@
       const cardAutoBtnEl = document.getElementById('card-auto-btn');
       const cardPlayAllBtnEl = document.getElementById('card-playall-btn');
       const cardStopBtnEl = document.getElementById('card-stop-btn');
+      const cardPlayLoopBtnEl = document.getElementById('card-playloop-btn');
+      const syncPlayLoopBtn = () => {
+        if (!cardPlayLoopBtnEl) return;
+        cardPlayLoopBtnEl.classList.toggle('is-active', playAllLoopEnabled);
+        cardPlayLoopBtnEl.setAttribute('aria-pressed', String(playAllLoopEnabled));
+        cardPlayLoopBtnEl.title = playAllLoopEnabled ? 'Repetición continua activa' : 'Repetir ronda';
+      };
       const cardFramePlayEl = document.getElementById('repa-card-frame');
       const playVProgressEl = document.getElementById('repa-play-vprogress');
       const playVProgressFillEl = document.getElementById('repa-play-vprogress-fill');
@@ -4560,6 +4584,8 @@
       const stopPlayAll = ({ pausePlayer = false, resetToFirst = false } = {}) => {
         playAllActive = false;
         playSessionActive = false;
+        playAllLoopEnabled = false;
+        syncPlayLoopBtn();
         if (playAllTimer) { clearTimeout(playAllTimer); playAllTimer = null; }
         if (cardPlayAllBtnEl) {
           cardPlayAllBtnEl.classList.remove('is-active');
@@ -4786,14 +4812,14 @@
             }, Number(window.repaPlayFlipDelayMs) || 1500);
             return;
           }
-          // 3) 2,0 s tras el audio en reverso -> pasar a la siguiente tarjeta (o detener al final en Difíciles)
+          // 3) tras el audio en reverso -> si terminó la ronda: repetir en bucle o detener con completado.mp3
           playAllTimer = window.setTimeout(() => {
             playAllTimer = null;
             if (!playAllActive || showingDone || mode !== 'cards') return;
-            if (filter === 'hard' && currentListPos >= getFilteredItems().length - 1) {
-              stopPlayAll({ pausePlayer: false });
-              showingDone = true;
-              render();
+            const listLen = getFilteredItems().length;
+            if (currentListPos >= listLen - 1 && !playAllLoopEnabled) {
+              playSfx(sfxDone);
+              stopPlayAll({ pausePlayer: false, resetToFirst: true });
               return;
             }
             animateSwipeOutAndStep(1, { countSwipe: false, playSound: false, fromPlayAll: true });
@@ -5525,15 +5551,14 @@
         if (delta <= 0) return;
         const list = getFilteredItems();
         if (!list.length) return;
+        if (playAllActive) {
+          currentListPos = (currentListPos + 1) % list.length;
+          isFlipped = false;
+          render({ skipSync: true });
+          return;
+        }
         if (filter === 'pending') {
           const currentItem = getActiveCardItem();
-          if (playAllActive) {
-            const totalPending = getFilteredItems().length;
-            currentListPos = totalPending > 0 ? (currentListPos + 1) % totalPending : 0;
-            isFlipped = false;
-            render();
-            return;
-          }
           if (currentItem) {
             completePendingItem(currentItem.id, { clearCarried: true, allowDone: true });
           }
@@ -5832,6 +5857,13 @@
           ev.stopPropagation();
           stopPlayAll({ pausePlayer: true, resetToFirst: true });
           showToast('Reproducción detenida');
+        });
+      }
+      if (cardPlayLoopBtnEl) {
+        cardPlayLoopBtnEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          playAllLoopEnabled = !playAllLoopEnabled;
+          syncPlayLoopBtn();
         });
       }
       if (cardAutoBtnEl) {

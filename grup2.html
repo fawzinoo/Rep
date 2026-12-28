@@ -13534,8 +13534,8 @@ button,
     <p id="grup2-pack-status">Elige el formato para descargar todas las tarjetas.</p>
     <div id="grup2-pack-progress" hidden><div id="grup2-pack-progress-fill"></div></div>
     <div class="g2p-layout-wrap">
-      <span class="g2p-layout-label">Fotos por página (PDF)</span>
-      <div class="g2p-layout-row" role="group" aria-label="Fotos por página en PDF">
+      <span class="g2p-layout-label">Fotos por pantalla (PDF / MP4)</span>
+      <div class="g2p-layout-row" role="group" aria-label="Fotos por pantalla en PDF o MP4">
         <button type="button" class="g2p-layout-btn is-active" data-pdf-per-page="1" aria-pressed="true">1 / pág</button>
         <button type="button" class="g2p-layout-btn" data-pdf-per-page="4" aria-pressed="false">4 / pág</button>
         <button type="button" class="g2p-layout-btn" data-pdf-per-page="9" aria-pressed="false">9 / pág</button>
@@ -13847,7 +13847,106 @@ button,
       return parsed;
     };
 
-    const drawFruitCard = (ctx, img, logoImg, label, x = 0, y = 0, w = 1024, h = 1024) => {
+    const drawBrandOverlay = (ctx, logoImg, x, y, w) => {
+      if (!logoImg || logoImg.naturalWidth <= 0 || logoImg.naturalHeight <= 0) return;
+      const box = Math.round(w * 0.105);
+      const margin = Math.round(w * 0.025);
+      const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
+      const dw = ratio >= 1 ? box : box * ratio;
+      const dh = ratio >= 1 ? box / ratio : box;
+      const dx = x + w - margin - dw;
+      const dy = y + margin;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = Math.max(4, Math.round(w * 0.01));
+      ctx.drawImage(logoImg, dx, dy, dw, dh);
+      ctx.shadowBlur = 0;
+
+      const prText = 'Pr.';
+      const restText = ' Faouzi El Hilali';
+      const sigSize = Math.max(6, Math.round(dw * 0.135));
+      ctx.font = `600 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+      const restRawW = ctx.measureText(restText).width;
+      ctx.font = `700 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+      const prRawW = ctx.measureText(prText).width;
+      const fullRawW = prRawW + restRawW;
+      const padX = Math.max(3, Math.round(sigSize * 0.45));
+      const padY = Math.max(2, Math.round(sigSize * 0.24));
+      const maxPillW = Math.round(dw * 1.45);
+      const textW = Math.min(maxPillW - padX * 2, fullRawW);
+      const scaleX = fullRawW > 0 ? (textW / fullRawW) : 1;
+      const prW = prRawW * scaleX;
+      const restW = restRawW * scaleX;
+      const pillW = Math.ceil(textW + padX * 2);
+      const pillH = Math.ceil(sigSize + padY * 2);
+      const pillX = Math.min(x + w - Math.round(margin * 0.6) - pillW, Math.round(dx + dw / 2 - pillW / 2));
+      const pillY = dy + dh - Math.round(dh * 0.08);
+      const r = pillH / 2;
+
+      ctx.beginPath();
+      ctx.moveTo(pillX + r, pillY);
+      ctx.lineTo(pillX + pillW - r, pillY);
+      ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
+      ctx.lineTo(pillX + pillW, pillY + pillH - r);
+      ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
+      ctx.lineTo(pillX + r, pillY + pillH);
+      ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
+      ctx.lineTo(pillX, pillY + r);
+      ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
+      ctx.closePath();
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = Math.max(4, Math.round(sigSize * 0.5));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = Math.max(1, w * 0.0016);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.6)';
+      ctx.stroke();
+
+      const textStartX = pillX + (pillW - textW) / 2;
+      const textMidY = pillY + pillH / 2 + 0.5;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillText(prText, textStartX, textMidY, prW + 0.5);
+      ctx.font = `600 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillText(restText, textStartX + prW, textMidY, restW + 0.5);
+      ctx.restore();
+    };
+
+    const drawTitleStripHighlight = (ctx, cell, label) => {
+      const { x, y, w, h } = cell;
+      const stripH = Math.round(h * 0.115);
+      const stripY = y + h - stripH;
+      const fontSize = Math.round(w * 0.068);
+      const textY = y + h - Math.round(h * 0.058);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(251, 191, 36, 0.65)';
+      ctx.shadowBlur = Math.max(8, Math.round(w * 0.025));
+      const stripGrad = ctx.createLinearGradient(x, stripY, x + w, stripY);
+      stripGrad.addColorStop(0, '#f59e0b');
+      stripGrad.addColorStop(0.5, '#fbbf24');
+      stripGrad.addColorStop(1, '#f59e0b');
+      ctx.fillStyle = stripGrad;
+      ctx.fillRect(x, stripY, w, stripH);
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(x, stripY, w, Math.max(3, Math.round(h * 0.008)));
+
+      ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(label || '', x + w / 2, textY, Math.round(w * 0.92));
+      ctx.restore();
+    };
+
+    const drawFruitCard = (ctx, img, logoImg, label, x = 0, y = 0, w = 1024, h = 1024, showBrand = true) => {
       ctx.save();
       ctx.beginPath();
       ctx.rect(x, y, w, h);
@@ -13878,71 +13977,8 @@ button,
       ctx.shadowBlur = Math.round(w * 0.014);
       ctx.fillText(label || '', x + w / 2, textY, Math.round(w * 0.92));
       ctx.shadowBlur = 0;
-      if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-        const box = Math.round(w * 0.105);
-        const margin = Math.round(w * 0.025);
-        const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
-        const dw = ratio >= 1 ? box : box * ratio;
-        const dh = ratio >= 1 ? box / ratio : box;
-        const dx = x + w - margin - dw;
-        const dy = y + margin;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-        ctx.shadowBlur = Math.max(4, Math.round(w * 0.01));
-        ctx.drawImage(logoImg, dx, dy, dw, dh);
-        ctx.shadowBlur = 0;
-
-        const prText = 'Pr.';
-        const restText = ' Faouzi El Hilali';
-        const sigSize = Math.max(6, Math.round(dw * 0.135));
-        ctx.font = `600 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
-        const restRawW = ctx.measureText(restText).width;
-        ctx.font = `700 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
-        const prRawW = ctx.measureText(prText).width;
-        const fullRawW = prRawW + restRawW;
-        const padX = Math.max(3, Math.round(sigSize * 0.45));
-        const padY = Math.max(2, Math.round(sigSize * 0.24));
-        const maxPillW = Math.round(dw * 1.45);
-        const textW = Math.min(maxPillW - padX * 2, fullRawW);
-        const scaleX = fullRawW > 0 ? (textW / fullRawW) : 1;
-        const prW = prRawW * scaleX;
-        const restW = restRawW * scaleX;
-        const pillW = Math.ceil(textW + padX * 2);
-        const pillH = Math.ceil(sigSize + padY * 2);
-        const pillX = Math.min(x + w - Math.round(margin * 0.6) - pillW, Math.round(dx + dw / 2 - pillW / 2));
-        const pillY = dy + dh - Math.round(dh * 0.08);
-        const r = pillH / 2;
-
-        ctx.beginPath();
-        ctx.moveTo(pillX + r, pillY);
-        ctx.lineTo(pillX + pillW - r, pillY);
-        ctx.quadraticCurveTo(pillX + pillW, pillY, pillX + pillW, pillY + r);
-        ctx.lineTo(pillX + pillW, pillY + pillH - r);
-        ctx.quadraticCurveTo(pillX + pillW, pillY + pillH, pillX + pillW - r, pillY + pillH);
-        ctx.lineTo(pillX + r, pillY + pillH);
-        ctx.quadraticCurveTo(pillX, pillY + pillH, pillX, pillY + pillH - r);
-        ctx.lineTo(pillX, pillY + r);
-        ctx.quadraticCurveTo(pillX, pillY, pillX + r, pillY);
-        ctx.closePath();
-
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-        ctx.shadowBlur = Math.max(4, Math.round(sigSize * 0.5));
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.lineWidth = Math.max(1, w * 0.0016);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.6)';
-        ctx.stroke();
-
-        const textStartX = pillX + (pillW - textW) / 2;
-        const textMidY = pillY + pillH / 2 + 0.5;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.font = `700 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
-        ctx.fillStyle = '#f43f5e';
-        ctx.fillText(prText, textStartX, textMidY, prW + 0.5);
-        ctx.font = `600 ${sigSize}px "Outfit", system-ui, -apple-system, sans-serif`;
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillText(restText, textStartX + prW, textMidY, restW + 0.5);
+      if (showBrand) {
+        drawBrandOverlay(ctx, logoImg, x, y, w);
       }
       ctx.restore();
     };
@@ -14011,7 +14047,9 @@ button,
       return new Blob(parts, { type: 'application/pdf' });
     };
 
-    const buildPackVideo = async (items, logoImg, onProgress, isCancelled, packTitle = 'Frutas') => {
+    const buildPackVideo = async (items, logoImg, onProgress, isCancelled, packTitle = 'Frutas', perPage = 1) => {
+      const modePerPage = (perPage === 4 || perPage === 9) ? perPage : 1;
+      const isGrid = modePerPage > 1;
       const VIDEO_SIZE = 1024;
       const cvs = document.createElement('canvas');
       cvs.width = VIDEO_SIZE;
@@ -14051,7 +14089,7 @@ button,
           const cardCanvas = document.createElement('canvas');
           cardCanvas.width = VIDEO_SIZE;
           cardCanvas.height = VIDEO_SIZE;
-          drawFruitCard(cardCanvas.getContext('2d'), imgRes.img, logoImg, it.label, 0, 0, VIDEO_SIZE, VIDEO_SIZE);
+          drawFruitCard(cardCanvas.getContext('2d'), imgRes.img, logoImg, it.label, 0, 0, VIDEO_SIZE, VIDEO_SIZE, !isGrid);
           let audioBuffer = null;
           let audFromCache = false;
           if (audioCtx && it.audioUrl) {
@@ -14104,6 +14142,7 @@ button,
       const recorder = createRecorder(stream, mime);
       const chunks = [];
       let activeEntry = prepared[0];
+      let activeHighlight = null;
       let transition = null;
       let introState = null;
       let outroState = null;
@@ -14468,12 +14507,20 @@ button,
           }
           return;
         }
+        if (activeHighlight && activeHighlight.gridCanvas) {
+          ctx.drawImage(activeHighlight.gridCanvas, 0, 0);
+          if (activeHighlight.cell) {
+            drawTitleStripHighlight(ctx, activeHighlight.cell, activeHighlight.label);
+          }
+          return;
+        }
         if (activeEntry && activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
       };
 
       const cleanup = () => {
         recording = false;
         transition = null;
+        activeHighlight = null;
         if (etaTimer) { clearInterval(etaTimer); etaTimer = 0; }
         if (frameTimer) { clearInterval(frameTimer); frameTimer = 0; }
         if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
@@ -14496,13 +14543,59 @@ button,
       const leadInMs = 500;
       const pauseAfterMs = 2200;
 
-      const slideDurationMs = (entry) => {
-        if (entry && entry.audioBuffer && audioCtx && dest) {
-          return transitionMs + leadInMs + Math.round((entry.audioBuffer.duration || 1.5) * 1000) + pauseAfterMs;
+      const gridFrames = [];
+      if (isGrid) {
+        const cols = modePerPage === 4 ? 2 : 3;
+        const pad = 16;
+        const gap = 14;
+        const cellW = Math.floor((VIDEO_SIZE - pad * 2 - gap * (cols - 1)) / cols);
+        const cellH = Math.floor((VIDEO_SIZE - pad * 2 - gap * (cols - 1)) / cols);
+        const gridW = cellW * cols + gap * (cols - 1);
+        const gridH = cellH * cols + gap * (cols - 1);
+        const startX = Math.round((VIDEO_SIZE - gridW) / 2);
+        const startY = Math.round((VIDEO_SIZE - gridH) / 2);
+        const totalFrames = Math.ceil(prepared.length / modePerPage);
+        for (let f = 0; f < totalFrames; f++) {
+          const slice = prepared.slice(f * modePerPage, (f + 1) * modePerPage);
+          const gridCanvas = document.createElement('canvas');
+          gridCanvas.width = VIDEO_SIZE;
+          gridCanvas.height = VIDEO_SIZE;
+          const gCtx = gridCanvas.getContext('2d');
+          gCtx.fillStyle = '#0f172a';
+          gCtx.fillRect(0, 0, VIDEO_SIZE, VIDEO_SIZE);
+          const cells = [];
+          for (let j = 0; j < slice.length; j++) {
+            const col = j % cols;
+            const row = Math.floor(j / cols);
+            const x = startX + col * (cellW + gap);
+            const y = startY + row * (cellH + gap);
+            const entry = slice[j];
+            // Re-render sin brand individual para mostrar el logo + cápsula solo una vez (2B)
+            gCtx.save();
+            gCtx.beginPath();
+            gCtx.rect(x, y, cellW, cellH);
+            gCtx.clip();
+            if (entry && entry.cardCanvas) {
+              gCtx.drawImage(entry.cardCanvas, 0, 0, VIDEO_SIZE, VIDEO_SIZE, x, y, cellW, cellH);
+            }
+            gCtx.restore();
+            cells.push({ x, y, w: cellW, h: cellH, entry });
+          }
+          // Dibujar la marca una sola vez en la esquina superior derecha del fotograma
+          drawBrandOverlay(gCtx, logoImg, 0, 0, VIDEO_SIZE);
+          gridFrames.push({ gridCanvas, cells });
         }
-        return transitionMs + 2400;
+      }
+
+      const audioItemMs = (entry) => {
+        if (entry && entry.audioBuffer && audioCtx && dest) {
+          return leadInMs + Math.round((entry.audioBuffer.duration || 1.5) * 1000) + pauseAfterMs;
+        }
+        return 2400;
       };
-      const totalGenMs = introMs + introHoldMs + prepared.reduce((acc, e) => acc + slideDurationMs(e), 0) + transitionMs + outroMs;
+      const totalGenMs = isGrid
+        ? introMs + introHoldMs + (gridFrames.length * transitionMs) + prepared.reduce((acc, e) => acc + audioItemMs(e), 0) + transitionMs + outroMs
+        : introMs + introHoldMs + prepared.reduce((acc, e) => acc + transitionMs + audioItemMs(e), 0) + transitionMs + outroMs;
       const genStartAt = performance.now();
       const fmtEta = (ms) => {
         const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -14538,6 +14631,37 @@ button,
       updateGenStatus();
       etaTimer = setInterval(updateGenStatus, 1000);
 
+      const playEntryAudioWithPause = async (entry) => {
+        if (entry && entry.audioBuffer && audioCtx && dest) {
+          await sleep(leadInMs);
+          if (isCancelled()) return;
+          await new Promise((res) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(safetyTimer);
+              res();
+            };
+            const safetyMs = Math.ceil((entry.audioBuffer.duration || 1.5) * 1000) + 1500;
+            const safetyTimer = setTimeout(finish, safetyMs);
+            const src = audioCtx.createBufferSource();
+            src.buffer = entry.audioBuffer;
+            src.onended = finish;
+            src.connect(dest);
+            try {
+              src.start();
+            } catch (_) {
+              finish();
+            }
+          });
+          if (isCancelled()) return;
+          await sleep(pauseAfterMs);
+        } else {
+          await sleep(2400);
+        }
+      };
+
       let recordedCount = 0;
       try {
         await sleep(introMs + introHoldMs);
@@ -14550,71 +14674,87 @@ button,
           introEndCanvas.height = cvs.height;
           drawIntroFrame(introEndCanvas.getContext('2d'), cvs.width, cvs.height, 1);
         }
-        for (let i = 0; i < prepared.length; i++) {
-          if (isCancelled()) break;
-          const prevCanvas = i > 0 ? prepared[i - 1]?.cardCanvas : introEndCanvas;
-          activeEntry = prepared[i];
-          curSlideIdx = i;
-          curSlideLabel = activeEntry.label;
-          if (prevCanvas && activeEntry.cardCanvas) {
-            transition = {
-              from: prevCanvas,
-              to: activeEntry.cardCanvas,
-              start: performance.now(),
-              duration: transitionMs
-            };
-            renderFrame();
-            updateGenStatus();
-            await sleep(transitionMs);
+        let lastFrameCanvas = null;
+        if (isGrid) {
+          let globalIdx = 0;
+          for (let f = 0; f < gridFrames.length; f++) {
             if (isCancelled()) break;
-            transition = null;
-            renderFrame();
-          } else {
-            transition = null;
-            renderFrame();
-            updateGenStatus();
-          }
-          recordedCount = i + 1;
-          if (activeEntry.audioBuffer && audioCtx && dest) {
-            await sleep(leadInMs);
-            if (isCancelled()) break;
-            await new Promise((res) => {
-              let done = false;
-              const finish = () => {
-                if (done) return;
-                done = true;
-                clearTimeout(safetyTimer);
-                res();
+            const frame = gridFrames[f];
+            const prevCanvas = f > 0 ? gridFrames[f - 1]?.gridCanvas : introEndCanvas;
+            activeHighlight = { gridCanvas: frame.gridCanvas, cell: null, label: '' };
+            if (prevCanvas && frame.gridCanvas) {
+              transition = {
+                from: prevCanvas,
+                to: frame.gridCanvas,
+                start: performance.now(),
+                duration: transitionMs
               };
-              const safetyMs = Math.ceil((activeEntry.audioBuffer.duration || 1.5) * 1000) + 1500;
-              const safetyTimer = setTimeout(finish, safetyMs);
-              const src = audioCtx.createBufferSource();
-              src.buffer = activeEntry.audioBuffer;
-              src.onended = finish;
-              src.connect(dest);
-              try {
-                src.start();
-              } catch (_) {
-                finish();
-              }
-            });
-            if (isCancelled()) break;
-            await sleep(pauseAfterMs);
-          } else {
-            await sleep(2400);
+              renderFrame();
+              updateGenStatus();
+              await sleep(transitionMs);
+              if (isCancelled()) break;
+              transition = null;
+              renderFrame();
+            } else {
+              transition = null;
+              renderFrame();
+            }
+            for (let j = 0; j < frame.cells.length; j++) {
+              if (isCancelled()) break;
+              const cell = frame.cells[j];
+              const entry = cell.entry;
+              curSlideIdx = globalIdx++;
+              curSlideLabel = entry?.label || '';
+              activeHighlight = { gridCanvas: frame.gridCanvas, cell, label: entry?.label || '' };
+              renderFrame();
+              updateGenStatus();
+              recordedCount = curSlideIdx + 1;
+              await playEntryAudioWithPause(entry);
+            }
+            lastFrameCanvas = frame.gridCanvas;
           }
+        } else {
+          for (let i = 0; i < prepared.length; i++) {
+            if (isCancelled()) break;
+            const prevCanvas = i > 0 ? prepared[i - 1]?.cardCanvas : introEndCanvas;
+            activeEntry = prepared[i];
+            activeHighlight = null;
+            curSlideIdx = i;
+            curSlideLabel = activeEntry.label;
+            if (prevCanvas && activeEntry.cardCanvas) {
+              transition = {
+                from: prevCanvas,
+                to: activeEntry.cardCanvas,
+                start: performance.now(),
+                duration: transitionMs
+              };
+              renderFrame();
+              updateGenStatus();
+              await sleep(transitionMs);
+              if (isCancelled()) break;
+              transition = null;
+              renderFrame();
+            } else {
+              transition = null;
+              renderFrame();
+              updateGenStatus();
+            }
+            recordedCount = i + 1;
+            await playEntryAudioWithPause(activeEntry);
+          }
+          lastFrameCanvas = prepared[prepared.length - 1]?.cardCanvas;
         }
+        activeHighlight = null;
         if (!isCancelled() && prepared.length > 0) {
           inOutro = true;
           updateGenStatus();
-          const lastCardCanvas = prepared[prepared.length - 1]?.cardCanvas;
           const outroStartCanvas = document.createElement('canvas');
           outroStartCanvas.width = cvs.width;
           outroStartCanvas.height = cvs.height;
           drawOutroFrame(outroStartCanvas.getContext('2d'), cvs.width, cvs.height, 0);
-          if (lastCardCanvas) {
+          if (lastFrameCanvas) {
             transition = {
-              from: lastCardCanvas,
+              from: lastFrameCanvas,
               to: outroStartCanvas,
               start: performance.now(),
               duration: transitionMs
@@ -14771,16 +14911,18 @@ button,
 
     mp4Btn.addEventListener('click', async () => {
       if (busy) return;
+      const perPage = (pdfPerPage === 4 || pdfPerPage === 9) ? pdfPerPage : 1;
       setBusyUi('Cargando tarjetas y audios...', 'MP4');
       try {
         const [items, logoImg] = await Promise.all([loadPackItems(activeHref), getLogo(), ensureSigFont()]);
-        const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag, activeTitle);
+        const result = await buildPackVideo(items, logoImg, setProgress, () => cancelFlag, activeTitle, perPage);
         if (!result) {
           cacheClear().catch(() => {});
           resetModalUi('Descarga cancelada.');
           return;
         }
-        triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso.${result.ext}`);
+        const suffix = perPage === 1 ? '' : `-${perPage}x`;
+        triggerDownload(result.blob, `${makeSlug(activeTitle)}-repaso${suffix}.${result.ext}`);
         cacheClear().catch(() => {});
         resetModalUi(`Vídeo ${result.ext.toUpperCase()} listo (${items.length} tarjetas).`, true);
       } catch (err) {

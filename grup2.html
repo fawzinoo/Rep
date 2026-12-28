@@ -13765,6 +13765,10 @@ button,
         const it = items[i];
         onProgress((i / items.length) * 45, `Preparando ${i + 1}/${items.length}: ${it.label}`);
         const img = await loadImageCors(it.image);
+        const cardCanvas = document.createElement('canvas');
+        cardCanvas.width = 1024;
+        cardCanvas.height = 1024;
+        drawFruitCard(cardCanvas.getContext('2d'), img, logoImg, it.label, 0, 0, 1024, 1024);
         let audioBuffer = null;
         if (audioCtx && it.audioUrl) {
           try {
@@ -13775,11 +13779,11 @@ button,
             }
           } catch (_) {}
         }
-        prepared.push({ label: it.label, img, audioBuffer });
+        prepared.push({ label: it.label, cardCanvas, audioBuffer });
       }
 
       const ctx = cvs.getContext('2d');
-      drawFruitCard(ctx, prepared[0]?.img, logoImg, prepared[0]?.label || '');
+      if (prepared[0]?.cardCanvas) ctx.drawImage(prepared[0].cardCanvas, 0, 0);
       const stream = cvs.captureStream(30);
       let dest = null;
       if (audioCtx) {
@@ -13796,7 +13800,7 @@ button,
 
       const drawLoop = () => {
         if (!recording) return;
-        if (activeEntry) drawFruitCard(ctx, activeEntry.img, logoImg, activeEntry.label);
+        if (activeEntry && activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
         rafId = requestAnimationFrame(drawLoop);
       };
 
@@ -13815,6 +13819,8 @@ button,
       });
 
       const resolvedMime = recorder.mimeType || mime || 'video/webm';
+      const leadInMs = 350;
+      const pauseAfterMs = 900;
       recorder.start();
       drawLoop();
 
@@ -13822,17 +13828,36 @@ button,
         for (let i = 0; i < prepared.length; i++) {
           if (isCancelled()) break;
           activeEntry = prepared[i];
-          drawFruitCard(ctx, activeEntry.img, logoImg, activeEntry.label);
+          if (activeEntry.cardCanvas) ctx.drawImage(activeEntry.cardCanvas, 0, 0);
           onProgress(45 + ((i + 1) / prepared.length) * 55, `Grabando ${i + 1}/${prepared.length}: ${activeEntry.label}`);
-          let slideMs = 2000;
           if (activeEntry.audioBuffer && audioCtx && dest) {
-            const src = audioCtx.createBufferSource();
-            src.buffer = activeEntry.audioBuffer;
-            src.connect(dest);
-            src.start(audioCtx.currentTime + 0.08);
-            slideMs = Math.max(1800, Math.round((activeEntry.audioBuffer.duration + 0.5) * 1000));
+            await sleep(leadInMs);
+            if (isCancelled()) break;
+            await new Promise((res) => {
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(safetyTimer);
+                res();
+              };
+              const safetyMs = Math.ceil((activeEntry.audioBuffer.duration || 1.5) * 1000) + 1500;
+              const safetyTimer = setTimeout(finish, safetyMs);
+              const src = audioCtx.createBufferSource();
+              src.buffer = activeEntry.audioBuffer;
+              src.onended = finish;
+              src.connect(dest);
+              try {
+                src.start();
+              } catch (_) {
+                finish();
+              }
+            });
+            if (isCancelled()) break;
+            await sleep(pauseAfterMs);
+          } else {
+            await sleep(2400);
           }
-          await sleep(slideMs);
         }
       } finally {
         if (recorder.state !== 'inactive') {

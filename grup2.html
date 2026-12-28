@@ -13606,6 +13606,7 @@ button,
     let activeKind = 'MP4';
     let busy = false;
     let minimized = false;
+    let topicHistoryPushed = false;
     let miniDoneTimer = 0;
     let cancelFlag = false;
     let pdfPerPage = 1;
@@ -14857,18 +14858,35 @@ button,
     if (minBtn) minBtn.addEventListener('click', minimizeModal);
     if (miniFab) miniFab.addEventListener('click', restoreModal);
 
+    const closeTopicOverlay = (fromPopState = false) => {
+      if (!topicOverlay || !topicIframe || topicOverlay.hidden) return;
+      topicOverlay.hidden = true;
+      topicIframe.src = 'about:blank';
+      if (topicHistoryPushed && !fromPopState) {
+        topicHistoryPushed = false;
+        try { history.back(); } catch (_) {}
+      } else {
+        topicHistoryPushed = false;
+      }
+    };
+
     if (topicOverlay && topicIframe) {
       topicIframe.addEventListener('load', () => {
         if (topicOverlay.hidden) return;
         try {
           const p = topicIframe.contentWindow?.location?.pathname || '';
           if (p && p.toLowerCase().includes('grup2.html')) {
-            topicOverlay.hidden = true;
-            topicIframe.src = 'about:blank';
+            closeTopicOverlay(false);
           }
         } catch (_) {}
       });
     }
+
+    window.addEventListener('popstate', () => {
+      if (topicOverlay && !topicOverlay.hidden) {
+        closeTopicOverlay(true);
+      }
+    });
 
     document.addEventListener('click', (ev) => {
       if (!busy || !topicOverlay || !topicIframe) return;
@@ -14886,6 +14904,12 @@ button,
       ev.stopPropagation();
       topicIframe.src = targetUrl.href;
       topicOverlay.hidden = false;
+      if (!topicHistoryPushed) {
+        try {
+          history.pushState({ grup2PackTopic: true }, '');
+          topicHistoryPushed = true;
+        } catch (_) {}
+      }
     }, true);
 
     document.querySelectorAll('.repa-cover-dl-btn').forEach((btn) => {

@@ -2885,13 +2885,30 @@
             bottom: 44px;
             width: 10px;
             height: 96px;
+            overflow: visible;
+            pointer-events: auto;
+            cursor: pointer;
+            touch-action: none;
+            display: none;
+            -webkit-tap-highlight-color: transparent;
+          }
+          .repa-play-vprogress::before {
+            content: "";
+            position: absolute;
+            inset: -6px -14px;
+          }
+          .repa-play-vprogress:focus,
+          .repa-play-vprogress:focus-visible {
+            outline: none;
+          }
+          .repa-play-vprogress__track {
+            position: absolute;
+            inset: 0;
             border-radius: 999px;
             background: rgba(15, 23, 42, 0.72);
             border: 1.5px solid #d97706;
             box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 0 6px rgba(0, 0, 0, 0.45);
             overflow: hidden;
-            pointer-events: none;
-            display: none;
           }
           .repa-play-vprogress__fill {
             position: absolute;
@@ -2903,6 +2920,50 @@
             background: linear-gradient(0deg, #d97706 0%, #fbbf24 55%, #fef3c7 100%);
             box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
             transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+          }
+          .repa-play-vprogress__thumb {
+            position: absolute;
+            left: 50%;
+            bottom: 0%;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #fef3c7 0%, #fbbf24 55%, #d97706 100%);
+            border: 1.5px solid #ffffff;
+            box-shadow: 0 0 10px rgba(251, 191, 36, 0.8), 0 2px 6px rgba(0, 0, 0, 0.4);
+            transform: translate(-50%, 50%) scale(0.88);
+            pointer-events: none;
+            transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s ease;
+          }
+          .repa-play-vprogress__tip {
+            position: absolute;
+            left: 22px;
+            bottom: 0%;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid #fbbf24;
+            color: #fef3c7;
+            font-size: 11px;
+            font-weight: 800;
+            line-height: 1.2;
+            white-space: nowrap;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+            transform: translateY(50%) scale(0.85);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.14s ease, transform 0.14s ease;
+          }
+          .repa-play-vprogress.is-scrubbing .repa-play-vprogress__fill,
+          .repa-play-vprogress.is-scrubbing .repa-play-vprogress__thumb {
+            transition: none !important;
+          }
+          .repa-play-vprogress.is-scrubbing .repa-play-vprogress__thumb {
+            transform: translate(-50%, 50%) scale(1.22);
+          }
+          .repa-play-vprogress.is-scrubbing .repa-play-vprogress__tip {
+            opacity: 1;
+            transform: translateY(50%) scale(1);
           }
           .repa-card-frame.is-play-session .flash-lang-btn,
           .repa-card-frame.is-play-session .flash-timing-btn,
@@ -3303,8 +3364,12 @@
           <button type="button" class="flash-float-btn flash-playall-btn" id="card-playall-btn" aria-label="Reproducir todas las tarjetas" title="Reproducir todas">
             <i class="fas fa-play" aria-hidden="true"></i>
           </button>
-          <div class="repa-play-vprogress" id="repa-play-vprogress" role="progressbar" aria-label="Progreso de reproducción" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="repa-play-vprogress__fill" id="repa-play-vprogress-fill"></div>
+          <div class="repa-play-vprogress" id="repa-play-vprogress" role="slider" aria-orientation="vertical" aria-label="Progreso de reproducción (pulsa o arrastra)" aria-valuemin="1" aria-valuemax="29" aria-valuenow="1" tabindex="0">
+            <div class="repa-play-vprogress__track">
+              <div class="repa-play-vprogress__fill" id="repa-play-vprogress-fill"></div>
+            </div>
+            <div class="repa-play-vprogress__thumb" id="repa-play-vprogress-thumb" aria-hidden="true"></div>
+            <div class="repa-play-vprogress__tip" id="repa-play-vprogress-tip" aria-hidden="true"></div>
           </div>
           <button type="button" class="flash-float-btn flash-stop-btn" id="card-stop-btn" aria-label="Detener reproducción" title="Detener reproducción">
             <i class="fas fa-stop" aria-hidden="true"></i>
@@ -4380,16 +4445,98 @@
       const cardFramePlayEl = document.getElementById('repa-card-frame');
       const playVProgressEl = document.getElementById('repa-play-vprogress');
       const playVProgressFillEl = document.getElementById('repa-play-vprogress-fill');
+      const playVProgressThumbEl = document.getElementById('repa-play-vprogress-thumb');
+      const playVProgressTipEl = document.getElementById('repa-play-vprogress-tip');
+      let playVScrubbing = false;
+      let playVScrubTargetIdx = 0;
+      const setPlayVProgressVisual = (pct, label, total) => {
+        if (playVProgressFillEl) playVProgressFillEl.style.height = pct + '%';
+        if (playVProgressThumbEl) playVProgressThumbEl.style.bottom = pct + '%';
+        if (playVProgressTipEl) {
+          playVProgressTipEl.style.bottom = pct + '%';
+          playVProgressTipEl.textContent = label;
+        }
+        if (playVProgressEl) {
+          playVProgressEl.setAttribute('aria-valuemin', total > 0 ? '1' : '0');
+          playVProgressEl.setAttribute('aria-valuemax', String(Math.max(0, total)));
+          playVProgressEl.title = label;
+        }
+      };
       const updatePlayVProgress = () => {
-        if (!playVProgressEl || !playVProgressFillEl) return;
+        if (!playVProgressEl || !playVProgressFillEl || playVScrubbing) return;
         const list = getFilteredItems();
         const total = list.length;
         const current = total > 0 ? Math.min(total, Math.max(1, currentListPos + 1)) : 0;
         const pct = total > 0 ? Math.round((current / total) * 100) : 0;
-        playVProgressFillEl.style.height = pct + '%';
-        playVProgressEl.setAttribute('aria-valuenow', String(pct));
-        playVProgressEl.title = current + '/' + total;
+        setPlayVProgressVisual(pct, total > 0 ? (current + '/' + total) : '0/0', total);
+        playVProgressEl.setAttribute('aria-valuenow', String(current));
       };
+      const jumpToPlayVProgressIndex = (targetIdx) => {
+        const list = getFilteredItems();
+        if (!list.length) return;
+        const clamped = Math.min(list.length - 1, Math.max(0, targetIdx));
+        currentListPos = clamped;
+        isFlipped = false;
+        lastAutoPlayedId = null;
+        if (playAllTimer) { clearTimeout(playAllTimer); playAllTimer = null; }
+        try { player.pause(); player.currentTime = 0; } catch (_) {}
+        updatePlayVProgress();
+        render({ skipSync: true });
+        scrollToSlide(false, true);
+        if (playAllActive && !showingDone && mode === 'cards') {
+          runPlayAllCurrentCard();
+        }
+      };
+      if (playVProgressEl) {
+        const scrubFromClientY = (clientY) => {
+          const list = getFilteredItems();
+          const total = list.length;
+          if (!total) return 0;
+          const rect = playVProgressEl.getBoundingClientRect();
+          const ratio = rect.height > 0 ? Math.min(1, Math.max(0, (rect.bottom - clientY) / rect.height)) : 0;
+          const idx = total > 1 ? Math.min(total - 1, Math.round(ratio * (total - 1))) : 0;
+          playVScrubTargetIdx = idx;
+          setPlayVProgressVisual(ratio * 100, (idx + 1) + '/' + total, total);
+          playVProgressEl.setAttribute('aria-valuenow', String(idx + 1));
+          return idx;
+        };
+        playVProgressEl.addEventListener('pointerdown', (ev) => {
+          if (!playSessionActive) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          playVScrubbing = true;
+          playVProgressEl.classList.add('is-scrubbing');
+          try { playVProgressEl.setPointerCapture(ev.pointerId); } catch (_) {}
+          scrubFromClientY(ev.clientY);
+        });
+        playVProgressEl.addEventListener('pointermove', (ev) => {
+          if (!playVScrubbing) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          scrubFromClientY(ev.clientY);
+        });
+        const finishScrub = (ev, commit) => {
+          if (!playVScrubbing) return;
+          ev.stopPropagation();
+          playVScrubbing = false;
+          playVProgressEl.classList.remove('is-scrubbing');
+          try { playVProgressEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+          if (commit) {
+            const idx = scrubFromClientY(ev.clientY);
+            jumpToPlayVProgressIndex(idx);
+          } else {
+            updatePlayVProgress();
+          }
+        };
+        playVProgressEl.addEventListener('pointerup', (ev) => finishScrub(ev, true));
+        playVProgressEl.addEventListener('pointercancel', (ev) => finishScrub(ev, false));
+        playVProgressEl.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+        playVProgressEl.addEventListener('keydown', (ev) => {
+          if (!playSessionActive) return;
+          if (ev.key === 'ArrowUp') { ev.preventDefault(); jumpToPlayVProgressIndex(currentListPos + 1); }
+          else if (ev.key === 'ArrowDown') { ev.preventDefault(); jumpToPlayVProgressIndex(currentListPos - 1); }
+        });
+      }
       const syncPlaySessionUI = () => {
         if (cardFramePlayEl) cardFramePlayEl.classList.toggle('is-play-session', playSessionActive);
         if (playSessionActive) updatePlayVProgress();
@@ -4419,7 +4566,14 @@
         if (pausePlayer) {
           try { player.pause(); player.currentTime = 0; } catch (_) {}
         }
+        playVScrubbing = false;
+        if (playVProgressEl) playVProgressEl.classList.remove('is-scrubbing');
         if (playVProgressFillEl) playVProgressFillEl.style.height = '0%';
+        if (playVProgressThumbEl) playVProgressThumbEl.style.bottom = '0%';
+        if (playVProgressTipEl) {
+          playVProgressTipEl.style.bottom = '0%';
+          playVProgressTipEl.textContent = '';
+        }
         if (playVProgressEl) {
           playVProgressEl.setAttribute('aria-valuenow', '0');
           playVProgressEl.title = '';
@@ -5516,7 +5670,7 @@
       const SWIPE_THRESHOLD = 72;
 
       const onDragStart = (x, y, target) => {
-        if (tinderAnimating || target.closest('button')) return;
+        if (tinderAnimating || target.closest('button') || target.closest('#repa-play-vprogress')) return;
         dragStartX = x;
         dragStartY = y;
         dragDx = 0;

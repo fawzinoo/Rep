@@ -13958,26 +13958,67 @@ button,
       let rafId = 0;
       let etaTimer = 0;
 
-      const drawScaled = (source, scale, alpha) => {
-        if (!source || alpha <= 0) return;
+      const drawTransformed = (source, scale, offsetX) => {
+        if (!source) return;
         const w = cvs.width;
         const h = cvs.height;
         const dw = w * scale;
         const dh = h * scale;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
-        ctx.restore();
+        ctx.drawImage(source, (w - dw) / 2 + offsetX, (h - dh) / 2, dw, dh);
       };
 
       const renderFrame = () => {
         if (transition) {
+          const w = cvs.width;
+          const h = cvs.height;
           const t = Math.min(1, (performance.now() - transition.start) / transition.duration);
-          const ease = 1 - Math.pow(1 - t, 3);
+          const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
           ctx.fillStyle = '#0f172a';
-          ctx.fillRect(0, 0, cvs.width, cvs.height);
-          drawScaled(transition.from, 1 + 0.03 * ease, 1 - ease);
-          drawScaled(transition.to, 1.04 - 0.04 * ease, ease);
+          ctx.fillRect(0, 0, w, h);
+
+          // 1. Tarjeta saliente con micro-parallax y sutil oscurecimiento
+          ctx.save();
+          drawTransformed(transition.from, 1 + 0.025 * ease, -w * 0.03 * ease);
+          ctx.fillStyle = `rgba(15, 23, 42, ${0.22 * ease})`;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+
+          // 2. Revelado diagonal con micro-zoom + parallax
+          const slant = w * 0.22;
+          const edge = -slant + (w + slant * 2) * ease;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(edge, 0);
+          ctx.lineTo(edge - slant, h);
+          ctx.lineTo(0, h);
+          ctx.closePath();
+          ctx.clip();
+          drawTransformed(transition.to, 1.05 - 0.05 * ease, w * 0.025 * (1 - ease));
+          ctx.restore();
+
+          // 3. Haz luminoso dorado a lo largo del borde diagonal
+          const glow = Math.sin(t * Math.PI);
+          if (glow > 0.02) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(edge, -8);
+            ctx.lineTo(edge - slant, h + 8);
+            ctx.strokeStyle = `rgba(251, 191, 36, ${0.38 * glow})`;
+            ctx.lineWidth = 22;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(edge, -8);
+            ctx.lineTo(edge - slant, h + 8);
+            ctx.strokeStyle = `rgba(254, 243, 199, ${0.92 * glow})`;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.restore();
+          }
+
           if (t >= 1) {
             const doneTo = transition.to;
             transition = null;
@@ -14012,7 +14053,7 @@ button,
       });
 
       const resolvedMime = recorder.mimeType || mime || 'video/webm';
-      const transitionMs = 420;
+      const transitionMs = 560;
       const leadInMs = 500;
       const pauseAfterMs = 2200;
 

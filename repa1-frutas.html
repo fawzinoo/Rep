@@ -5602,10 +5602,24 @@
             toggleKnown(item.id);
           });
 
+          const shareBtn = document.createElement('button');
+          shareBtn.type = 'button';
+          shareBtn.className = 'grid-mini-btn grid-mini-btn--share';
+          shareBtn.title = 'Compartir o guardar';
+          shareBtn.setAttribute('aria-label', 'Compartir o guardar');
+          shareBtn.innerHTML = '<i class="fas fa-share-alt" aria-hidden="true"></i>';
+          shareBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            pulseMiniBtn(shareBtn);
+            if (typeof window.repaOpenShareForItem === 'function') {
+              window.repaOpenShareForItem(item.image, item.label, item.audioUrl || '');
+            }
+          });
+
           if (filter === 'hard') {
-            actions.append(audioBtn, starBtn);
+            actions.append(audioBtn, starBtn, shareBtn);
           } else {
-            actions.append(audioBtn, starBtn, checkBtn);
+            actions.append(audioBtn, starBtn, checkBtn, shareBtn);
           }
           card.append(imgWrap, lbl, actions);
           listGrid.appendChild(card);
@@ -7085,6 +7099,8 @@
     let logoLoaded = false;
     let logoFailed = false;
     let currentLabel = '';
+    let currentSrc = '';
+    let currentAudioUrl = '';
     let currentImg = null;
     let currentBlob = null;
     let drawSeq = 0;
@@ -7380,17 +7396,25 @@
       im.src = src;
     };
 
+    const openShare = (src, label, audioUrl) => {
+      currentSrc = src || '';
+      currentAudioUrl = audioUrl || '';
+      setFormatPickerOpen(false);
+      modal.hidden = false;
+      if (currentSrc) drawCardImage(currentSrc, label);
+    };
+    window.repaOpenShareForItem = openShare;
+
     const close = () => {
       setFormatPickerOpen(false);
       modal.hidden = true;
     };
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      const src = document.getElementById('card-img')?.getAttribute('src') || '';
-      const label = getCurrentLabel();
-      setFormatPickerOpen(false);
-      modal.hidden = false;
-      if (src) drawCardImage(src, label);
+      const cardImgEl = document.getElementById('card-img');
+      const src = cardImgEl?.getAttribute('src') || '';
+      const audioUrl = cardImgEl?.dataset?.audioUrl || '';
+      openShare(src, getCurrentLabel(), audioUrl);
     });
     if (closeBtn) closeBtn.addEventListener('click', close);
     modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
@@ -7578,7 +7602,7 @@
         saveMp4Btn.disabled = true;
         saveMp4Btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ...';
         const slug = makeSlug();
-        const audioUrl = document.getElementById('card-img')?.dataset?.audioUrl || '';
+        const audioUrl = currentAudioUrl || document.getElementById('card-img')?.dataset?.audioUrl || '';
         try {
           const { blob, ext } = await canvasToVideoBlob(canvas, audioUrl);
           triggerDownload(URL.createObjectURL(blob), `${slug}.${ext}`, true);
@@ -7610,7 +7634,7 @@
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': currentBlob })]);
           }
         } catch (_) {}
-        const imgUrl = document.getElementById('card-img')?.getAttribute('src') || '';
+        const imgUrl = currentSrc || document.getElementById('card-img')?.getAttribute('src') || '';
         const msg = imgUrl ? `${text}\n${imgUrl}` : text;
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
       });

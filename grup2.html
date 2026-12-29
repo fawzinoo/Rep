@@ -15242,53 +15242,93 @@ button,
       }).join('');
     };
 
+    const CACHE_KEY = 'repaso_rank_cache_v1';
+    const readRankCache = () => {
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+      } catch (_) { return {}; }
+    };
+    const writeRankCache = (map) => {
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(map)); } catch (_) {}
+    };
+    let memRankCache = readRankCache();
+    let activeOpenSeq = 0;
+
+    const fetchRanking = async (activityId) => {
+      const firstName = localStorage.getItem('access_first_name') || '';
+      const lastName = localStorage.getItem('access_last_name') || '';
+      const sessionToken = localStorage.getItem('dialog_server_session') || '';
+      if (!firstName || !sessionToken) return { ok: false, noSession: true };
+      const ep = (typeof DIALOG_RESULT_ENDPOINT !== 'undefined' && DIALOG_RESULT_ENDPOINT) || FALLBACK_EP;
+      const res = await fetch(ep, {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({
+          eventType: 'getRepasoRanking',
+          activityId,
+          firstName,
+          lastName,
+          sessionToken
+        })
+      });
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.ranking)) {
+        memRankCache[activityId] = data.ranking;
+        writeRankCache(memRankCache);
+        return { ok: true, ranking: data.ranking };
+      }
+      return { ok: false, error: data?.error || 'No se pudo cargar el ranking.' };
+    };
+
     const openRanking = async (activityId, title) => {
+      const seq = ++activeOpenSeq;
       if (titleEl) titleEl.textContent = `Ranking · ${title || 'Frutas'}`;
       modal.hidden = false;
-      showLoading();
+      const cached = memRankCache[activityId];
+      const hasCached = Array.isArray(cached) && cached.length > 0;
+      if (hasCached) {
+        renderRanking(cached);
+      } else {
+        showLoading();
+      }
       try {
-        const firstName = localStorage.getItem('access_first_name') || '';
-        const lastName = localStorage.getItem('access_last_name') || '';
-        const sessionToken = localStorage.getItem('dialog_server_session') || '';
-        if (!firstName || !sessionToken) {
-          showMessage('Inicia sesión para ver el ranking.');
-          return;
+        const result = await fetchRanking(activityId);
+        if (seq !== activeOpenSeq || modal.hidden) return;
+        if (result.ok) {
+          renderRanking(result.ranking);
+        } else if (!hasCached) {
+          showMessage(result.noSession ? 'Inicia sesión para ver el ranking.' : (result.error || 'No se pudo cargar el ranking.'));
         }
-        const ep = (typeof DIALOG_RESULT_ENDPOINT !== 'undefined' && DIALOG_RESULT_ENDPOINT) || FALLBACK_EP;
-        const res = await fetch(ep, {
-          method: 'POST',
-          mode: 'cors',
-          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-          body: JSON.stringify({
-            eventType: 'getRepasoRanking',
-            activityId,
-            firstName,
-            lastName,
-            sessionToken
-          })
-        });
-        const data = await res.json();
-        if (!data || !data.ok) {
-          showMessage(data?.error || 'No se pudo cargar el ranking.');
-          return;
-        }
-        renderRanking(data.ranking || []);
       } catch (_) {
-        showMessage('Error de conexión al cargar el ranking.');
+        if (seq === activeOpenSeq && !modal.hidden && !hasCached) {
+          showMessage('Error de conexión al cargar el ranking.');
+        }
       }
     };
 
-    const closeModal = () => { modal.hidden = true; };
+    const closeModal = () => {
+      activeOpenSeq++;
+      modal.hidden = true;
+    };
     closeBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (ev) => { if (ev.target === modal) closeModal(); });
 
-    document.querySelectorAll('.repa-cover-rank-btn').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openRanking(btn.dataset.rankActivity || 'repau7l1', btn.dataset.rankTitle || 'Frutas');
-      });
-    });
+    document.addEventListener('click', (ev) => {
+      const rankBtn = ev.target && ev.target.closest ? ev.target.closest('.repa-cover-rank-btn') : null;
+      if (!rankBtn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      openRanking(rankBtn.dataset.rankActivity || 'repau7l1', rankBtn.dataset.rankTitle || 'Frutas');
+    }, true);
+
+    setTimeout(() => {
+      if (navigator.onLine === false) return;
+      fetchRanking('repau7l1').catch(() => {});
+    }, 1200);
   })();
 </script>
 </body>

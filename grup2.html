@@ -15242,19 +15242,11 @@ button,
       }).join('');
     };
 
-    const CACHE_KEY = 'repaso_rank_cache_v1';
-    const readRankCache = () => {
-      try {
-        const raw = localStorage.getItem(CACHE_KEY);
-        const parsed = raw ? JSON.parse(raw) : {};
-        return (parsed && typeof parsed === 'object') ? parsed : {};
-      } catch (_) { return {}; }
-    };
-    const writeRankCache = (map) => {
-      try { localStorage.setItem(CACHE_KEY, JSON.stringify(map)); } catch (_) {}
-    };
-    let memRankCache = readRankCache();
+    try { localStorage.removeItem('repaso_rank_cache_v1'); } catch (_) {}
     let activeOpenSeq = 0;
+    let pollTimer = 0;
+    let activeActivityId = '';
+    let isFetching = false;
 
     const fetchRanking = async (activityId) => {
       const firstName = localStorage.getItem('access_first_name') || '';
@@ -15276,40 +15268,55 @@ button,
       });
       const data = await res.json();
       if (data && data.ok && Array.isArray(data.ranking)) {
-        memRankCache[activityId] = data.ranking;
-        writeRankCache(memRankCache);
         return { ok: true, ranking: data.ranking };
       }
       return { ok: false, error: data?.error || 'No se pudo cargar el ranking.' };
     };
 
-    const openRanking = async (activityId, title) => {
-      const seq = ++activeOpenSeq;
-      if (titleEl) titleEl.textContent = `Ranking · ${title || 'Frutas'}`;
-      modal.hidden = false;
-      const cached = memRankCache[activityId];
-      const hasCached = Array.isArray(cached) && cached.length > 0;
-      if (hasCached) {
-        renderRanking(cached);
-      } else {
-        showLoading();
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = 0;
       }
+    };
+
+    const refreshRanking = async (activityId, seq, silent = false) => {
+      if (isFetching && silent) return;
+      isFetching = true;
+      if (!silent) showLoading();
       try {
         const result = await fetchRanking(activityId);
         if (seq !== activeOpenSeq || modal.hidden) return;
         if (result.ok) {
           renderRanking(result.ranking);
-        } else if (!hasCached) {
+        } else if (!silent) {
           showMessage(result.noSession ? 'Inicia sesión para ver el ranking.' : (result.error || 'No se pudo cargar el ranking.'));
         }
       } catch (_) {
-        if (seq === activeOpenSeq && !modal.hidden && !hasCached) {
+        if (seq === activeOpenSeq && !modal.hidden && !silent) {
           showMessage('Error de conexión al cargar el ranking.');
         }
+      } finally {
+        isFetching = false;
       }
     };
 
+    const openRanking = (activityId, title) => {
+      stopPolling();
+      activeActivityId = activityId;
+      const seq = ++activeOpenSeq;
+      if (titleEl) titleEl.textContent = `Ranking · ${title || 'Frutas'}`;
+      modal.hidden = false;
+      refreshRanking(activityId, seq, false);
+      pollTimer = setInterval(() => {
+        if (modal.hidden || document.hidden || navigator.onLine === false) return;
+        if (seq !== activeOpenSeq) { stopPolling(); return; }
+        refreshRanking(activeActivityId, seq, true);
+      }, 10000);
+    };
+
     const closeModal = () => {
+      stopPolling();
       activeOpenSeq++;
       modal.hidden = true;
     };
@@ -15324,11 +15331,6 @@ button,
       if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
       openRanking(rankBtn.dataset.rankActivity || 'repau7l1', rankBtn.dataset.rankTitle || 'Frutas');
     }, true);
-
-    setTimeout(() => {
-      if (navigator.onLine === false) return;
-      fetchRanking('repau7l1').catch(() => {});
-    }, 1200);
   })();
 </script>
 </body>

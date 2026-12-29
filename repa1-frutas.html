@@ -3145,6 +3145,12 @@
         color: #ffffff !important;
         box-shadow: 0 0 14px rgba(244, 63, 94, 0.65) !important;
       }
+      #list-playall-btn {
+        left: calc(50% - 158px) !important;
+      }
+      .list-lang-btn {
+        left: calc(50% - 106px) !important;
+      }
       .list-timing-btn {
         left: calc(50% + 60px) !important;
       }
@@ -3152,12 +3158,34 @@
         left: calc(50% + 112px) !important;
       }
       @media (max-width: 600px) {
+        #list-playall-btn {
+          left: calc(50% - 176px) !important;
+        }
+        .list-lang-btn {
+          left: calc(50% - 118px) !important;
+        }
         .list-timing-btn {
           left: calc(50% + 66px) !important;
         }
         .list-participants-btn {
           left: calc(50% + 124px) !important;
         }
+      }
+      .grid-lang-word {
+        aspect-ratio: 1 / 1;
+        width: 100%;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 14px;
+        background: radial-gradient(circle at 50% 45%, #1e293b 0%, #0f172a 80%);
+        color: #fef3c7;
+        font-weight: 800;
+        font-size: clamp(17px, 4.2vw, 24px);
+        line-height: 1.25;
+        box-sizing: border-box;
+        word-break: break-word;
       }
       /* Unificación visual de la vista Mosaico */
       .grid-item {
@@ -3524,6 +3552,9 @@
       <div id="view-list" hidden>
         <button type="button" class="list-playall-btn" id="list-playall-btn" aria-label="Reproducir mosaico" title="Reproducir mosaico">
           <i class="fas fa-play" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="list-playall-btn list-side-btn list-lang-btn" id="list-lang-btn" aria-label="Elegir idioma en frente" title="Idioma en frente">
+          <i class="fas fa-language" aria-hidden="true"></i>
         </button>
         <button type="button" class="list-playall-btn list-side-btn list-timing-btn" id="list-timing-btn" aria-label="Ajustar tiempos de reproducción" title="Velocidad de reproducción">
           <i class="fas fa-clock" aria-hidden="true"></i>
@@ -6847,9 +6878,38 @@
       nextPeekWord.style.display = text ? 'flex' : 'none';
     };
 
+    const syncGridLang = () => {
+      const grid = document.getElementById('list-grid');
+      if (!grid) return;
+      grid.querySelectorAll('.grid-item').forEach((card) => {
+        const wrap = card.querySelector('.grid-img-wrap');
+        const gImg = wrap ? wrap.querySelector('img') : null;
+        if (!wrap || !gImg) return;
+        let wordDiv = wrap.querySelector('.grid-lang-word');
+        if (lang === 'none') {
+          if (wordDiv) wordDiv.style.display = 'none';
+          gImg.style.display = '';
+          return;
+        }
+        if (!wordDiv) {
+          wordDiv = document.createElement('div');
+          wordDiv.className = 'grid-lang-word';
+          wrap.appendChild(wordDiv);
+        }
+        const key = (gImg.alt || '').trim();
+        const entry = TRANSLATIONS[key];
+        const text = entry ? entry[lang] : key;
+        wordDiv.textContent = text || '';
+        wordDiv.setAttribute('dir', lang === 'ar' ? 'rtl' : 'ltr');
+        wordDiv.style.display = 'flex';
+        gImg.style.display = 'none';
+      });
+    };
+
     const syncWord = () => {
       document.body.classList.toggle('is-front-lang-active', lang !== 'none');
       syncNextPeekWord();
+      syncGridLang();
       if (!overlay || !img) return;
       if (lang === 'none') {
         overlay.style.display = 'none';
@@ -6878,19 +6938,22 @@
         b.style.background = active ? 'rgba(251, 191, 36, 0.32)' : 'rgba(251, 191, 36, 0.14)';
       });
     };
+    const listLangBtn = document.getElementById('list-lang-btn');
     const syncLangBtn = () => {
-      if (!btn) return;
-      if (lang === 'none') {
-        btn.innerHTML = '<i class="fas fa-language" aria-hidden="true"></i>';
-        btn.title = 'Idioma en frente';
-        btn.setAttribute('aria-label', 'Elegir idioma en frente');
-        btn.classList.remove('is-active');
-      } else {
-        btn.innerHTML = '<i class="fas fa-image" aria-hidden="true"></i>';
-        btn.title = 'Volver a foto';
-        btn.setAttribute('aria-label', 'Volver a foto');
-        btn.classList.add('is-active');
-      }
+      const targets = [btn, listLangBtn].filter(Boolean);
+      targets.forEach((el) => {
+        if (lang === 'none') {
+          el.innerHTML = '<i class="fas fa-language" aria-hidden="true"></i>';
+          el.title = 'Idioma en frente';
+          el.setAttribute('aria-label', 'Elegir idioma en frente');
+          el.classList.remove('is-active');
+        } else {
+          el.innerHTML = '<i class="fas fa-image" aria-hidden="true"></i>';
+          el.title = 'Volver a foto';
+          el.setAttribute('aria-label', 'Volver a foto');
+          el.classList.add('is-active');
+        }
+      });
     };
     const close = () => { if (modal) modal.hidden = true; };
     if (btn && modal) {
@@ -6931,6 +6994,10 @@
     if (wordEl) observer.observe(wordEl, { childList: true, characterData: true, subtree: true });
     if (img) observer.observe(img, { attributes: true, attributeFilter: ['src', 'alt'] });
     if (nextPeekImg) observer.observe(nextPeekImg, { attributes: true, attributeFilter: ['src', 'alt'] });
+    const listGridEl = document.getElementById('list-grid');
+    if (listGridEl) {
+      new MutationObserver(syncGridLang).observe(listGridEl, { childList: true });
+    }
     syncWord();
   })();
 </script>
@@ -7613,6 +7680,14 @@
 </script>
 <script id="repa-list-side-btns-script">
   (() => {
+    const listLang = document.getElementById('list-lang-btn');
+    const cardLang = document.getElementById('card-lang-btn');
+    if (listLang && cardLang) {
+      listLang.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        cardLang.click();
+      });
+    }
     const listTiming = document.getElementById('list-timing-btn');
     const cardTiming = document.getElementById('card-timing-btn');
     if (listTiming && cardTiming) {

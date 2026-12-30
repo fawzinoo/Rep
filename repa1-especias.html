@@ -1561,6 +1561,14 @@
       margin-top: 22px;
     }
 
+    .repa-cta-quiz.is-quiz-locked {
+      background: rgba(15, 23, 42, 0.72) !important;
+      border: 1.5px solid rgba(217, 119, 6, 0.55) !important;
+      color: #fde68a !important;
+      opacity: 0.85;
+      cursor: not-allowed;
+      box-shadow: none !important;
+    }
     .repa-cta-quiz {
       text-decoration: none;
       background: linear-gradient(135deg, #9f1239 0%, #e11d48 100%);
@@ -2065,6 +2073,66 @@
     }
   </style>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600&display=swap">
+  <style id="repa-pc-phrase-style">
+    .repa-slide--answer .flash-word,
+    #repa-front-word,
+    #repa-next-peek-word {
+      overflow-wrap: break-word;
+      text-wrap: balance;
+    }
+    @media (min-width: 601px) {
+      .repa-slide--answer {
+        padding: 54px 68px !important;
+      }
+      .repa-answer-center {
+        width: 100%;
+        max-width: 420px;
+      }
+      .repa-word-row {
+        max-width: 100%;
+      }
+      .repa-word-row.is-stacked {
+        flex-direction: column;
+        gap: 10px;
+      }
+      .repa-slide--answer .flash-word {
+        max-width: 100%;
+        padding: 0 !important;
+      }
+      .repa-slide--answer .flash-word.is-len-md {
+        font-size: 34px !important;
+        line-height: 1.2 !important;
+      }
+      .repa-slide--answer .flash-word.is-len-lg {
+        font-size: 30px !important;
+        line-height: 1.22 !important;
+      }
+      .repa-slide--answer .flash-word.is-len-xl {
+        font-size: 25px !important;
+        line-height: 1.25 !important;
+      }
+      #repa-front-word,
+      #repa-next-peek-word {
+        padding: 28px 68px !important;
+        box-sizing: border-box;
+      }
+      #repa-front-word.is-len-md,
+      #repa-next-peek-word.is-len-md {
+        font-size: 34px !important;
+        line-height: 1.22 !important;
+      }
+      #repa-front-word.is-len-lg,
+      #repa-next-peek-word.is-len-lg {
+        font-size: 30px !important;
+        line-height: 1.24 !important;
+      }
+      #repa-front-word.is-len-xl,
+      #repa-next-peek-word.is-len-xl {
+        font-size: 25px !important;
+        line-height: 1.26 !important;
+      }
+    }
+  </style>
 </head>
 <body>
   <div class="page-shell">
@@ -2825,7 +2893,7 @@
     <div class="repa-ribbon" id="repa-ribbon" aria-label="Filtrar tarjetas">
       <button type="button" class="repa-ribbon-btn repa-ribbon-btn--pending is-active" data-filter="pending" id="filter-pending" aria-label="Pendientes" title="Pendientes">
         <i class="fas fa-clone" aria-hidden="true"></i>
-        <span id="filter-pending-count">25</span>
+        <span id="filter-pending-count">15</span>
       </button>
       <button type="button" class="repa-ribbon-btn repa-ribbon-btn--hard" data-filter="hard" id="filter-hard" aria-label="Difíciles" title="Difíciles">
         <i class="fas fa-star" aria-hidden="true"></i>
@@ -3277,12 +3345,12 @@
         <div id="card-stage-wrap">
           <div class="repa-reel-stage">
             <div class="repa-next-peek" id="repa-next-peek" aria-hidden="true" hidden>
-              <img id="next-card-img" src="" alt="">
+              <img id="next-card-img" alt="">
             </div>
             <div class="repa-card-frame" id="repa-card-frame">
             <div class="repa-reel" id="repa-reel" aria-label="Desliza arriba/abajo para ver y a la derecha para la siguiente tarjeta">
             <section class="repa-slide repa-slide--photo" id="slide-photo">
-              <img id="card-img" src="" alt="Imagen">
+              <img id="card-img" alt="">
               <div class="repa-card-brand" aria-hidden="true">
                 <img src="https://fawzinoo.github.io/Fotos/f.webp" alt="" draggable="false">
                 <span><b class="repa-card-brand-pr">Pr.</b> Faouzi El Hilali</span>
@@ -3711,8 +3779,84 @@
 
   <div class="repa-toast" id="repa-toast" role="status" aria-live="polite"></div>
 
+  <script id="repa-parent-session-guard">
+    (() => {
+      // Bloqueo: solo se puede abrir esta página desde la página padre con token de sesión válido.
+      const params = new URLSearchParams(window.location.search || '');
+      const rawParentId = params.get('parent') || params.get('group') || '';
+      const parentId = (rawParentId || '').trim().toLowerCase();
+      const parentSlug = parentId.replace(/[^a-z0-9_-]/gi, '');
+      const PARENT_SESSION_KEY = parentSlug ? `${parentSlug}_session_v1` : '';
+      const PARENT_SESSION_META_KEY = parentSlug ? `${PARENT_SESSION_KEY}_meta` : '';
+      const REQUIRED_ACTIVITY_ID = 'repau7l11';
+
+      const readParentSession = () => {
+        let meta = null;
+        try {
+          const raw = localStorage.getItem(PARENT_SESSION_META_KEY);
+          if (raw) meta = JSON.parse(raw);
+        } catch (_) { meta = null; }
+        let tokenFromSession = null;
+        try { tokenFromSession = sessionStorage.getItem(PARENT_SESSION_KEY); } catch (_) { tokenFromSession = null; }
+        const token = tokenFromSession || meta?.token || null;
+        const expiresAt = meta?.expiresAt ?? null;
+        return { token, expiresAt };
+      };
+
+      const DEV_BYPASS = false; // poner en true solo para vista provisional (no publicar así)
+
+      if (DEV_BYPASS) {
+        console.warn('Bypass de validación activo: desactiva antes de publicar.');
+        return;
+      }
+
+      const tokenFromUrl = params.get('session');
+      const activityFromUrl = params.get('activity');
+      const { token: storedToken, expiresAt } = readParentSession();
+      const parentProvided = !!parentSlug;
+      const ref = (document.referrer || '').toLowerCase();
+      const selfReferrer = ref && ref.includes((window.location.pathname || '').toLowerCase().replace(/^\//, ''));
+      const referrerOk = parentProvided && ([`${parentSlug}.html`, `${parentSlug}.`].some((frag) => ref.includes(frag)) || selfReferrer);
+      const notExpired = !expiresAt || expiresAt > Date.now();
+      const activityOk = !activityFromUrl || activityFromUrl === REQUIRED_ACTIVITY_ID;
+      const sessionMatch = tokenFromUrl && storedToken && tokenFromUrl === storedToken;
+      const sessionValid = Boolean(parentProvided && sessionMatch && notExpired && activityOk && referrerOk);
+
+      if (!sessionValid) {
+        window.__REPA_SESSION_BLOCKED = true;
+        document.body.innerHTML = `
+          <main style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:32px;background:radial-gradient(circle at 15% 20%,rgba(251,191,36,0.14),transparent 42%),linear-gradient(135deg,#0b1120 0%,#111827 50%,#0f172a 100%);box-sizing:border-box;">
+            <div style="background:linear-gradient(145deg,#0f172a 0%,#1e293b 100%);border:1.5px solid #d97706;box-shadow:0 20px 50px rgba(0,0,0,0.55);border-radius:18px;padding:28px;max-width:460px;width:100%;text-align:center;font-family:'Poppins','Segoe UI',system-ui,sans-serif;">
+              <h2 style="margin:0 0 10px;color:#fde68a;font-size:22px;">Acceso restringido</h2>
+              <p style="margin:0;color:#cbd5e1;font-size:15px;line-height:1.5;">Abre este repaso desde la página principal.</p>
+            </div>
+          </main>
+        `;
+        try { sessionStorage.removeItem(PARENT_SESSION_KEY); } catch (_) {}
+        throw new Error(`Sesión no autorizada: abre ${REQUIRED_ACTIVITY_ID} desde ${parentSlug || 'grup2'}.html`);
+      }
+
+      window.__REPA_PARENT_SESSION = { parentSlug, token: storedToken };
+
+      document.addEventListener('click', (ev) => {
+        const quizLink = ev.target && ev.target.closest ? ev.target.closest('a.repa-cta-quiz') : null;
+        if (!quizLink) return;
+        try {
+          const u = new URL(quizLink.getAttribute('href') || '', window.location.href);
+          const quizId = (u.pathname.match(/([^/]+?)\.html$/i) || [])[1] || '';
+          if (quizId) {
+            u.searchParams.set('parent', parentSlug);
+            u.searchParams.set('activity', quizId);
+            u.searchParams.set('session', storedToken);
+            quizLink.href = u.toString();
+          }
+        } catch (_) {}
+      }, true);
+    })();
+  </script>
   <script>
     (() => {
+      if (window.__REPA_SESSION_BLOCKED) return;
       const META = {
         activityId: 'repau7l11',
         type: 'repaso',
@@ -3817,6 +3961,7 @@
       // Límite temporal para pruebas (poner 0 para mostrar las 15 tarjetas)
       const TEST_LIMIT = 0;
       const ITEMS = TEST_LIMIT > 0 ? ALL_ITEMS.slice(0, TEST_LIMIT) : ALL_ITEMS;
+      const REQUIRED_QUIZ_CHECKS = ALL_ITEMS.length > 20 ? 2 : 3;
 
       // Clave local por alumno si existe sesión; si no, anónima (sin tocar claves de Quizzes)
       const getStorageKey = () => {
@@ -3910,6 +4055,7 @@
         pendingOrderSync = false;
         if (!wasKnown && getOrderedItems().every((it) => state.knownIds.includes(it.id))) {
           state.completedCount += 1;
+          if (typeof updateDoneQuizCta === 'function') updateDoneQuizCta();
           if (allowDone) showingDone = true;
         }
       };
@@ -4310,15 +4456,58 @@
         }, 1500);
       };
 
+      let bootRendered = false;
+      let bootHidden = false;
+      const hideBootNow = () => {
+        if (bootHidden) return;
+        bootHidden = true;
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            const bo = document.getElementById('repa-boot-overlay');
+            if (bo) bo.classList.add('is-done');
+          });
+        });
+      };
+      const finishBootOverlay = () => {
+        if (bootHidden) return;
+        if (!bootRendered) {
+          bootRendered = true;
+          render();
+        }
+        const img = document.getElementById('card-img');
+        const imgSrc = img ? (img.getAttribute('src') || '') : '';
+        if (!img || !imgSrc || (img.complete && img.naturalWidth > 0) || mode !== 'cards' || showingDone) {
+          hideBootNow();
+          return;
+        }
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          img.removeEventListener('load', done);
+          hideBootNow();
+        };
+        img.addEventListener('load', done, { once: true });
+        window.setTimeout(done, 2500);
+      };
+      window.__repaEnsureBootFinish = finishBootOverlay;
+
       const loadRepasoFromSheet = async () => {
         const session = readActiveSession();
         if (!session) {
           setSyncLabel('Solo local');
           render();
-          const bo = document.getElementById('repa-boot-overlay');
-          if (bo) bo.classList.add('is-done');
+          finishBootOverlay();
           return;
         }
+        let sessionRevoked = false;
+        const slowBootTimer = window.setTimeout(() => {
+          if (!bootRendered && !sessionRevoked) {
+            setSyncLabel('Sincronizando…');
+            render();
+            finishBootOverlay();
+          }
+        }, 6000);
         try {
           const res = await fetch(META.endpoint, {
             method: 'POST',
@@ -4335,6 +4524,7 @@
           const data = await res.json();
           if (!data?.ok) {
             if (isSessionRevokedResponse(data)) {
+              sessionRevoked = true;
               kickOutSession();
               return;
             }
@@ -4365,6 +4555,7 @@
             state.celebratedDone = p.celebratedDone;
           }
           state.completedCount = Math.max(state.completedCount, Number(remote.completedCount) || 0);
+          updateDoneQuizCta();
           state.timeSpentSec = Math.max(state.timeSpentSec, Number(remote.timeSpentSec) || 0);
           state.audioPlays = Math.max(state.audioPlays, Number(remote.audioPlays) || 0);
           if (remote.firstVisitAt) state.firstVisitAt = remote.firstVisitAt;
@@ -4381,21 +4572,23 @@
           setSyncLabel('Pendiente (local)');
           render();
         } finally {
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => {
-              const bo = document.getElementById('repa-boot-overlay');
-              if (bo) bo.classList.add('is-done');
-            });
-          });
+          clearTimeout(slowBootTimer);
+          if (sessionRevoked) hideBootNow();
+          else finishBootOverlay();
         }
       };
 
       const syncCoverCacheEntry = () => {
         try {
-          const key = 'repaso_cover_cache_v1';
-          const raw = localStorage.getItem(key);
-          const list = raw ? JSON.parse(raw) : [];
-          const arr = Array.isArray(list) ? list : [];
+          try { localStorage.removeItem('repaso_cover_cache_v1'); } catch (_) {}
+          const fn = (localStorage.getItem('access_first_name') || '').trim().toLowerCase();
+          const ln = (localStorage.getItem('access_last_name') || '').trim().toLowerCase();
+          if (!fn) return;
+          const studentKey = fn + '|' + ln;
+          const key = 'repaso_cover_session_v1';
+          const raw = sessionStorage.getItem(key);
+          const parsed = raw ? JSON.parse(raw) : null;
+          const arr = (parsed && parsed.studentKey === studentKey && Array.isArray(parsed.items)) ? parsed.items : [];
           const seenCount = state.seenIds.length;
           const total = ITEMS.length;
           const entry = {
@@ -4413,7 +4606,7 @@
           const idx = arr.findIndex((it) => String(it?.activityId || '').trim().toLowerCase() === String(META.activityId).toLowerCase());
           if (idx >= 0) arr[idx] = entry;
           else arr.push(entry);
-          localStorage.setItem(key, JSON.stringify(arr));
+          sessionStorage.setItem(key, JSON.stringify({ studentKey, items: arr }));
         } catch (_) {}
       };
       const saveState = ({ skipSync = false, immediate = false } = {}) => {
@@ -5287,6 +5480,19 @@
           if (photoSlide) photoSlide.classList.remove('is-img-loading');
         });
         cardImg.addEventListener('error', () => {
+          const curSrc = cardImg.getAttribute('src') || '';
+          if (curSrc && !curSrc.startsWith('data:') && cardImg.dataset.retryFor !== curSrc) {
+            cardImg.dataset.retryFor = curSrc;
+            cardImg.style.opacity = '0';
+            if (photoSlide) photoSlide.classList.add('is-img-loading');
+            const sep = curSrc.includes('?') ? '&' : '?';
+            window.setTimeout(() => {
+              if ((cardImg.getAttribute('src') || '') === curSrc) {
+                cardImg.src = curSrc + sep + 'r=' + Date.now();
+              }
+            }, 700);
+            return;
+          }
           cardImg.style.opacity = '';
           if (photoSlide) photoSlide.classList.remove('is-img-loading');
         });
@@ -5550,7 +5756,30 @@
       const doneRestartBtn = document.getElementById('done-restart');
       const doneGoPendingBtn = document.getElementById('done-go-pending');
       let lastHardBatchIds = [];
+      const doneQuizLink = document.querySelector('#view-done a.repa-cta-quiz');
+      const updateDoneQuizCta = () => {
+        if (!doneQuizLink) return;
+        const loops = Number(state.completedCount) || 0;
+        const unlocked = loops >= REQUIRED_QUIZ_CHECKS;
+        doneQuizLink.classList.toggle('is-quiz-locked', !unlocked);
+        if (!unlocked) {
+          doneQuizLink.setAttribute('aria-disabled', 'true');
+          doneQuizLink.innerHTML = '<i class="fas fa-lock" aria-hidden="true"></i> Quiz bloqueado (' + loops + '/' + REQUIRED_QUIZ_CHECKS + ' repasos)';
+        } else {
+          doneQuizLink.removeAttribute('aria-disabled');
+          doneQuizLink.innerHTML = 'Ir al Quiz de ' + META.topic + ' <i class="fas fa-arrow-right" aria-hidden="true"></i>';
+        }
+      };
+      if (doneQuizLink) {
+        doneQuizLink.addEventListener('click', (ev) => {
+          if ((Number(state.completedCount) || 0) < REQUIRED_QUIZ_CHECKS) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+          }
+        }, true);
+      }
       const renderDoneView = () => {
+        updateDoneQuizCta();
         doneSummary.textContent = 'Has repasado las ' + ITEMS.length + ' tarjetas en ' + formatTime(state.timeSpentSec) + ' (' + state.audioPlays + ' escuchas).';
         const pendingLeft = getOrderedItems().filter((it) => !state.knownIds.includes(it.id)).length;
         if (filter === 'hard') {
@@ -5638,6 +5867,7 @@
       };
 
       const render = (opts = {}) => {
+        bootRendered = true;
         renderStats();
         const allPendingDone = getOrderedItems().every((it) => state.knownIds.includes(it.id));
         if (allPendingDone && (filter === 'pending' || state.hardIds.length === 0)) showingDone = true;
@@ -6539,6 +6769,11 @@
   #card-img {
     transition: opacity 0.28s ease;
   }
+  #card-img:not([src]), #card-img[src=""],
+  #next-card-img:not([src]), #next-card-img[src=""] {
+    opacity: 0 !important;
+    visibility: hidden;
+  }
 </style>
 <style id="repa-boot-style">
   #repa-boot-overlay {
@@ -6591,6 +6826,10 @@
 </div>
 <script id="repa-boot-fallback">
   window.setTimeout(() => {
+    if (typeof window.__repaEnsureBootFinish === 'function') {
+      window.__repaEnsureBootFinish();
+      return;
+    }
     const bo = document.getElementById('repa-boot-overlay');
     if (bo) bo.classList.add('is-done');
   }, 12000);
@@ -6649,13 +6888,19 @@
   (function () {
     const ov = document.getElementById('repa-offline-overlay');
     if (!ov) return;
+    let wasOffline = false;
     const update = () => {
       const offline = navigator.onLine === false;
       ov.hidden = !offline;
-      if (!offline) {
+      if (offline) {
+        wasOffline = true;
+        return;
+      }
+      if (wasOffline) {
+        wasOffline = false;
         const retryBrokenImages = () => {
           document.querySelectorAll('#card-img, #next-card-img, .repa-grid img').forEach((img) => {
-            if (img && img.getAttribute('src') && (!img.complete || img.naturalWidth === 0)) {
+            if (img && img.getAttribute('src') && img.complete && img.naturalWidth === 0) {
               const src = img.getAttribute('src');
               img.removeAttribute('src');
               img.src = src;
@@ -6733,6 +6978,7 @@
 </script>
 <script id="repa-front-lang-script">
   (() => {
+    if (window.__REPA_SESSION_BLOCKED) return;
     const KEY = 'repa_front_lang_v1';
     const TRANSLATIONS = {
       "La pimienta negra": { fr: "Le poivre noir", en: "Black pepper", ar: "الفلفل الأسود" },
@@ -7648,6 +7894,45 @@
         cardPeople.click();
       });
     }
+  })();
+</script>
+<script id="repa-pc-phrase-script">
+  (() => {
+    if (window.__REPA_SESSION_BLOCKED) return;
+    const applyLenClass = (el, len) => {
+      if (!el) return;
+      el.classList.toggle('is-len-md', len >= 16 && len <= 22);
+      el.classList.toggle('is-len-lg', len >= 23 && len <= 32);
+      el.classList.toggle('is-len-xl', len >= 33);
+    };
+    const wordEl = document.getElementById('card-word');
+    const articleEl = document.getElementById('card-article');
+    const rowEl = document.getElementById('card-word-row');
+    const frontEl = document.getElementById('repa-front-word');
+    const peekEl = document.getElementById('repa-next-peek-word');
+
+    const syncAnswer = () => {
+      if (!wordEl) return;
+      const wText = (wordEl.textContent || '').trim();
+      const hasArt = !!(articleEl && !articleEl.hidden && (articleEl.textContent || '').trim());
+      const artLen = hasArt ? (articleEl.textContent || '').trim().length + 2 : 0;
+      applyLenClass(wordEl, wText.length + artLen);
+      if (rowEl) rowEl.classList.toggle('is-stacked', hasArt && wText.length >= 15);
+    };
+    const syncOverlay = (el) => {
+      if (!el) return;
+      applyLenClass(el, (el.textContent || '').trim().length);
+    };
+
+    const obsText = { childList: true, characterData: true, subtree: true };
+    if (wordEl) new MutationObserver(syncAnswer).observe(wordEl, obsText);
+    if (articleEl) new MutationObserver(syncAnswer).observe(articleEl, { childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+    if (frontEl) new MutationObserver(() => syncOverlay(frontEl)).observe(frontEl, obsText);
+    if (peekEl) new MutationObserver(() => syncOverlay(peekEl)).observe(peekEl, obsText);
+
+    syncAnswer();
+    syncOverlay(frontEl);
+    syncOverlay(peekEl);
   })();
 </script>
 </body>

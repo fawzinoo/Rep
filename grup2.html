@@ -11026,6 +11026,12 @@
             "Tiendas y comercios del barrio": true,
             "La calle y el mobiliario urbano": true,
             "Medios de transporte": true,
+            "¿Cómo es / son...?": true,
+            "¿Qué hay / Hay...?": true,
+            "¿Dónde está / están...?": true,
+            "¿Cómo llego / Dónde hay?": true,
+            "¿Dónde compras...?": true,
+            "¿Cómo vas a...?": true,
             "Libro del alumno8": true,
             "Cuaderno de ejercicios8": true,
             "El barrio de San Telmo": true,
@@ -11041,6 +11047,12 @@
             "Hoy he hecho": true,
             "Habilidades": true,
             "Experiencias": true,
+            "Cualidades y defectos": true,
+            "Profesiones y requisitos": true,
+            "¿Sabes...?": true,
+            "¿Puedes...?": true,
+            "¿Alguna vez has...?": true,
+            "¿Qué has hecho hoy?": true,
             "Libro del alumno9": true,
             "Cuaderno de ejercicios9": true,
             "Comprensión de lectura Tarea 1": true,
@@ -12055,7 +12067,9 @@
             allCards.forEach(function (card) {
                 const titleElement = card.querySelector('h1');
                 if (titleElement) {
-                    const cardTitle = titleElement.textContent.trim();
+                    const titleCopy = titleElement.cloneNode(true);
+                    titleCopy.querySelectorAll('.repa-title-total').forEach(badge => badge.remove());
+                    const cardTitle = titleCopy.textContent.trim();
                     const shouldBeLocked = CANDADOS[cardTitle];
 
                     if (shouldBeLocked === true) {
@@ -12072,7 +12086,7 @@
         });
 
         // Función para convertir una tarjeta a bloqueada
-        function convertToLockedCard(card, cardTitle) {
+        function convertToLockedCard(card, cardTitle, silentLock = false) {
             // Si ya es una tarjeta bloqueada, no hacer nada
             if (card.classList.contains('locked-card') && card.querySelector('.lock-overlay')) {
                 return;
@@ -12081,6 +12095,7 @@
             // Obtener información de la tarjeta
             const link = card.querySelector('a');
             const img = card.querySelector('img');
+            const svgCover = card.querySelector('.lexic-topic-cover, .comu-topic-cover, .gram-topic-cover');
             const titleElement = card.querySelector('h1');
             const url = link ? link.getAttribute('href') : URLS[cardTitle] || '#';
             const imgSrc = img ? img.getAttribute('src') : '';
@@ -12091,8 +12106,7 @@
             const titleStyle = titleElement ? titleElement.getAttribute('style') : '';
 
             // Cambiar clases
-            card.classList.remove('card');
-            card.classList.add('locked-card');
+            card.classList.add('card', 'locked-card');
 
             // Reconstruir el HTML con candado preservando estilos
             let imgHtml = `<img src="${imgSrc}" alt="${imgAlt}"`;
@@ -12100,12 +12114,13 @@
                 imgHtml += ` style="${imgStyle}"`;
             }
             imgHtml += `>`;
+            if (!img && svgCover) imgHtml = svgCover.outerHTML;
 
             let titleHtml = `<h1 class="locked-title"`;
             if (titleStyle) {
                 titleHtml += ` style="${titleStyle}"`;
             }
-            titleHtml += `>${cardTitle}</h1>`;
+            titleHtml += `>${titleElement ? titleElement.innerHTML : cardTitle}</h1>`;
 
             card.innerHTML = `
                 <div class="card-image-container">
@@ -12117,12 +12132,14 @@
                 ${titleHtml}
             `;
 
-            // Agregar evento de click
-            card.style.cursor = 'pointer';
-            card.addEventListener('click', function (e) {
-                e.preventDefault();
-                unlockCard(cardTitle, url, card);
-            });
+            silentLock = silentLock || !!card.closest('#unit8-lexico, #unit9-lexico, #unit8-comunicacion, #unit9-comunicacion');
+            if (!silentLock) {
+                card.style.cursor = 'pointer';
+                card.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    unlockCard(cardTitle, url, card);
+                });
+            }
         }
 
         // Función para convertir una tarjeta a normal
@@ -16669,6 +16686,9 @@ button,
           a.appendChild(h1);
           card.appendChild(a);
           qTrack.appendChild(card);
+          if (typeof CANDADOS === "object" && CANDADOS[item.title] === true && typeof convertToLockedCard === "function") {
+            convertToLockedCard(card, item.title, unit === "8" || unit === "9");
+          }
         });
 
         qWrap.appendChild(qTrack);
